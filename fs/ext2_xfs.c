@@ -33,6 +33,7 @@
 #include "ext2_ialloc.h"
 #include "ext2_namei.h"
 #include "ext2_super.h"
+#include "ext2_balloc.h"
 #include "ext2_truncate.h"
 #define REQUIRE_EXT2_MEDIA(cookie) do { \
     LONG media = ext2_media_status(cookie); \
@@ -684,70 +685,54 @@ out:
     return err;
 }
 
-/* routine to check that the specified directory is empty (for rmdir)
- */
-static long
-empty_dir (COOKIE *inode)
+/* Validate the first two length-delimited records before looking past them. */
+static ext2_d2 *ext2_parent_entry(COOKIE *inode, UNIT *u)
+{
+    ext2_d2 *dot = (ext2_d2 *)u->data;
+    ext2_d2 *parent;
+    ULONG offset;
+
+    if (!ext2_check_dir_entry("dot",inode,dot,u,0) ||
+        le2cpu32(dot->inode) != inode->inode || dot->name_len != 1 || dot->name[0] != '.')
+        return NULL;
+    offset = le2cpu16(dot->rec_len);
+    parent = (ext2_d2 *)(u->data + offset);
+    if (!ext2_check_dir_entry("dotdot",inode,parent,u,offset) ||
+        !parent->inode || parent->name_len != 2 || memcmp(parent->name,"..",2))
+        return NULL;
+    return parent;
+}
+
+static LONG ext2_check_empty(COOKIE *inode, ULONG parent_inode)
 {
     SI *s = inode->s;
-    UNIT *u;
-    ext2_d2 *de;
-    ext2_d2 *de1;
+    ULONG size = le2cpu32(inode->in.i_size), blocksize = EXT2_BLOCK_SIZE(s);
+    ULONG block, offset = 0;
+    long rc;
 
-    long i_size = le2cpu32 (inode->in.i_size);
-    long offset;
-    long err;
-
-
-    if (i_size < EXT2_DIR_REC_LEN (1) + EXT2_DIR_REC_LEN (2)
-        || !(u = ext2_read (inode, 0, &err)))
-    {
-            ALERT (("Ext2-FS [%c]: empty_dir: bad directory (dir #%li) - no data block", DriveToLetter(inode->dev), inode->inode));
-        return 1;
-    }
-
-    de = (ext2_d2 *) u->data;
-    de1 = (ext2_d2 *) ((char *) de + le2cpu16 (de->rec_len));
-
-    if (le2cpu32 (de->inode) != inode->inode
-        || !de1->inode
-        || (de->name [0] != '.' || de->name [1] != '\0')
-        || (de1->name [0] != '.' || de1->name [1] != '.' || de1->name [2] != '\0'))
-    {
-            ALERT (("Ext2-FS [%c]: empty_dir: bad directory (dir #%li) - no `.' or `..'", DriveToLetter(inode->dev), inode->inode));
-        return 1;
-    }
-
-    offset = le2cpu16 (de->rec_len) + le2cpu16 (de1->rec_len);
-    de = (ext2_d2 *) ((char *) de1 + le2cpu16 (de1->rec_len));
-    while (offset < i_size)
-    {
-        if (!u || (void *) de >= (void *) (u->data + EXT2_BLOCK_SIZE (s)))
-        {
-            u = ext2_read (inode, offset >> EXT2_BLOCK_SIZE_BITS (s), &err);
-            if (!u)
-            {
-                ALERT (("Ext2-FS [%c]: empty_dir: directory #%lu contains a hole at offset %lu",
-                    DriveToLetter(s->dev), inode->inode, offset));
-
-                offset += EXT2_BLOCK_SIZE (s);
-                continue;
-            }
-
-            de = (ext2_d2 *) u->data;
+    if (!size)
+        return EREAD;
+    for (block = 0; block < size / blocksize; block++) {
+        UNIT *u = ext2_read(inode,block,&rc);
+        if (!u)
+            return rc < 0 ? rc : EREAD;
+        if (!block) {
+            ext2_d2 *parent = ext2_parent_entry(inode,u);
+            if (!parent || le2cpu32(parent->inode) != parent_inode)
+                return EREAD;
+            offset = (UBYTE *)parent - u->data + le2cpu16(parent->rec_len);
         }
-
-        if (!ext2_check_dir_entry ("empty_dir", inode, de, u, offset))
-            return 1;
-
-        if (de->inode)
-            return 0;
-
-        offset += le2cpu16 (de->rec_len);
-        de = (ext2_d2 *) ((char *) de + le2cpu16 (de->rec_len));
+        while (offset < blocksize) {
+            ext2_d2 *entry = (ext2_d2 *)(u->data + offset);
+            if (!ext2_check_dir_entry("rmdir",inode,entry,u,offset))
+                return EREAD;
+            if (entry->inode)
+                return ENOTEMPTY;
+            offset += le2cpu16(entry->rec_len);
+        }
+        offset = 0;
     }
-
-    return 1;
+    return E_OK;
 }
 
 static long _cdecl
@@ -801,11 +786,9 @@ e_rmdir (fcookie *dir, const char *name)
         goto out;
     }
 
-    if (!empty_dir (inode))
-    {
-        retval = ENOTEMPTY;
+    retval = ext2_check_empty(inode,dirc->inode);
+    if (retval < 0)
         goto out;
-    }
 
     /* remove name from directory */
     {
@@ -895,6 +878,8 @@ e_creat (fcookie *dir, const char *name, unsigned mode, int attr, fcookie *fc)
     if (ext2_search_entry (dirc, name, namelen))
         return EEXIST;
 
+    if (attr & FA_RDONLY)
+        mode &= ~S_IWUGO;
     inode = ext2_new_inode (dirc, mode, &err);
     if (!inode)
         return err;
@@ -1038,9 +1023,6 @@ out:
 static long _cdecl
 e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
 {
-# define PARENT_INO(buffer) \
-    (((ext2_d2 *) ((char *) (buffer) + le2cpu16 (((ext2_d2 *) (buffer))->rec_len)))->inode)
-
     SI *s = ((COOKIE *)olddir->index)->s;
 
     COOKIE *olddirc = (COOKIE *) olddir->index;
@@ -1055,7 +1037,7 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
     UNIT *dir_u = NULL;
 
     ext2_d2 *old_de;
-    ext2_d2 *new_de;
+    ext2_d2 *new_de, *parent = NULL;
 
     long retval = ENOENT;
 
@@ -1189,30 +1171,25 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
             goto end_rename;
         }
 
-        dir_u = ext2_read (inode, 0, &retval);
-        if (!dir_u)
+        dir_u = ext2_read(inode,0,&retval);
+        if (!dir_u) {
+            if (!retval)
+                retval = EREAD;
             goto end_rename;
-
-        bio.lock (dir_u);
-
-        {
-            ext2_d2 *dot = (ext2_d2 *)dir_u->data;
-            ULONG offset;
-            ext2_d2 *parent;
-            if (!ext2_check_dir_entry("rename",inode,dot,dir_u,0))
-                goto end_rename;
-            offset = le2cpu16(dot->rec_len);
-            parent = (ext2_d2 *)(dir_u->data + offset);
-            if (!ext2_check_dir_entry("rename",inode,parent,dir_u,offset) ||
-                parent->name_len != 2 || memcmp(parent->name,"..",2) ||
-                le2cpu32(parent->inode) != olddirc->inode)
-                goto end_rename;
+        }
+        bio.lock(dir_u);
+        parent = ext2_parent_entry(inode,dir_u);
+        if (!parent || le2cpu32(parent->inode) != olddirc->inode) {
+            retval = EREAD;
+            goto end_rename;
         }
     }
 
-    tmpdentry = ext2_search_entry (newdirc, newname, strlen (newname));
-    if (tmpdentry)
+    tmpdentry = ext2_search_entry(newdirc,newname,strlen(newname));
+    if (tmpdentry) {
+        retval = EEXIST;
         goto end_rename;
+    }
 
     new_u = ext2_add_entry (newdirc, newname, strlen (newname), &new_de, &retval);
     if (!new_u)
@@ -1241,7 +1218,10 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
             olddirc->in.i_links_count = cpu2le16 (le2cpu16 (olddirc->in.i_links_count) - 1);
             newdirc->in.i_links_count = cpu2le16 (le2cpu16 (newdirc->in.i_links_count) + 1);
 
-            PARENT_INO (dir_u->data) = cpu2le32 (newdirc->inode);
+            parent->inode = cpu2le32(newdirc->inode);
+            tmpdentry = d_lookup(inode,"..");
+            if (tmpdentry)
+                d_del_dir(tmpdentry);
 
             bio_MARK_MODIFIED (&bio, dir_u);
             bio.unlock (dir_u); dir_u = NULL;
@@ -1460,19 +1440,10 @@ e_dfree (fcookie *dir, long *buffer)
 
     DEBUG (("Ext2-FS [%c]: e_dfree", DriveToLetter(dir->dev)));
 
-    buffer[0] = le2cpu32 (s->sbi.s_sb->s_free_blocks_count);
+    buffer[0] = ext2_available_blocks(s);
     buffer[1] = s->sbi.s_blocks_count;
-    buffer[2] = EXT2_BLOCK_SIZE (s);
+    buffer[2] = EXT2_BLOCK_SIZE(s);
     buffer[3] = 1;
-
-    /* correct free blocks count for non-privileged user */
-    if (p_geteuid ())
-    {
-        long s_r_blocks_count = le2cpu32 (s->sbi.s_sb->s_r_blocks_count);
-
-        if (buffer[0] > s_r_blocks_count)
-            buffer[0] -= s_r_blocks_count;
-    }
 
     return E_OK;
 }
@@ -1873,7 +1844,8 @@ static const struct ptos_xfs_extensions ext2_extensions = {
     .ioctl_spec = ext2_ioctl_spec,
     .ioctl = ext2_ioctl,
     .flags = PTOS_XFS_DIR_INDEX | PTOS_XFS_UNSIGNED_DOS_FIELDS |
-             PTOS_XFS_NATIVE_OPEN | PTOS_XFS_MINT_SHARE | PTOS_XFS_MODE_PERMISSIONS,
+             PTOS_XFS_NATIVE_OPEN | PTOS_XFS_MINT_SHARE | PTOS_XFS_MODE_PERMISSIONS |
+             PTOS_XFS_STAT64_IDS,
 };
 
 const struct ptos_xfs_mount *ext2_mount(void)

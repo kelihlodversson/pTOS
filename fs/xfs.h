@@ -49,7 +49,8 @@ static inline UWORD xfs_mint_mode(UWORD mode)
 #define PTOS_XFS_POSIX_XATTR_MODE      0x0400 /* getxattr returns POSIX file types. */
 #define PTOS_XFS_MODE_PERMISSIONS     0x0800 /* Provider reports authoritative Unix ownership and modes. */
 #define PTOS_XFS_FIXED_MODE           0x1000 /* Ownership and mode come from mount-wide defaults. */
-#define PTOS_XFS_EXT_FLAGS            0x1fff
+#define PTOS_XFS_STAT64_IDS           0x2000 /* Authorize using the provider's full-width IDs. */
+#define PTOS_XFS_EXT_FLAGS            0x3fff
 
 #define XFS_ACCESS_EXEC    1
 #define XFS_ACCESS_WRITE   2

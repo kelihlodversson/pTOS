@@ -30,6 +30,7 @@
 BOOL ext2_group_sparse(ULONG group);
 BOOL ext2_data_block(SI *s, ULONG block);
 LONG ext2_free_block(COOKIE *inode, ULONG block);
+ULONG ext2_available_blocks(const SI *s);
 long ext2_new_block(COOKIE *inode, ULONG goal, long *error);
 
 #endif

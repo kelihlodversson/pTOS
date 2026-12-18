@@ -184,6 +184,28 @@ static long ext2_read_at_cookie(COOKIE *c, ULONG offset, char *buf, LONG bytes)
     return done;
 }
 
+/* An imported file may have arbitrary padding after EOF in its last
+ * allocated block. Preserve holes and clear any padding we make visible. */
+static LONG ext2_zero_gap(COOKIE *c, ULONG end)
+{
+    SI *s = c->s;
+    ULONG size = le2cpu32(c->in.i_size);
+    ULONG offset = size & EXT2_BLOCK_SIZE_MASK(s);
+    long rc;
+    UNIT *u;
+
+    if (!offset || end <= size)
+        return E_OK;
+    u = ext2_read(c,size >> EXT2_BLOCK_SIZE_BITS(s),&rc);
+    if (rc < 0)
+        return rc;
+    if (u) {
+        memset(u->data + offset,0,MIN(end - size,EXT2_BLOCK_SIZE(s) - offset));
+        bio_MARK_MODIFIED(&bio,u);
+    }
+    return E_OK;
+}
+
 static long _cdecl e_write(FILEPTR *f, const char *buf, long bytes)
 {
     COOKIE *c = (COOKIE *)f->fc.index;
@@ -200,6 +222,8 @@ static long _cdecl e_write(FILEPTR *f, const char *buf, long bytes)
         return EACCES;
     if (bytes < 0 || pos > INT32_MAX || (ULONG)bytes > (ULONG)INT32_MAX - pos)
         return EFBIG;
+    if (bytes && (rc = ext2_zero_gap(c,pos)) < 0)
+        return rc;
     while (done < bytes) {
         ULONG within = pos & (blocksize - 1);
         ULONG count = MIN((ULONG)(bytes - done),blocksize - within);
@@ -290,7 +314,7 @@ long _cdecl ext2_ioctl_spec(const FILEPTR *f, UWORD command, XFS_IOCTL_SPEC *spe
 long _cdecl ext2_ioctl(FILEPTR *f, UWORD command, void *buffer, ULONG size)
 {
     COOKIE *c = (COOKIE *)f->fc.index;
-    LONG length;
+    LONG length, rc;
 
     if (command != GEMDOS_FTRUNCATE || size != sizeof(length))
         return EINVFN;
@@ -305,11 +329,12 @@ long _cdecl ext2_ioctl(FILEPTR *f, UWORD command, void *buffer, ULONG size)
         return EACCES;
     if ((ULONG)length < le2cpu32(c->in.i_size))
         return ext2_truncate(c,length);
-    else {
-        c->in.i_size = cpu2le32(length);
-        c->in.i_ctime = c->in.i_mtime = cpu2le32(CURRENT_TIME);
-        mark_inode_dirty(c);
-    }
+    rc = ext2_zero_gap(c,length);
+    if (rc < 0)
+        return rc;
+    c->in.i_size = cpu2le32(length);
+    c->in.i_ctime = c->in.i_mtime = cpu2le32(CURRENT_TIME);
+    mark_inode_dirty(c);
     return E_OK;
 }
 

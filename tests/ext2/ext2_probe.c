@@ -21,6 +21,68 @@ static int read_byte(const char *path)
     return Fclose(fd) == 0 && ok ? value : -1;
 }
 
+static int rollback_probe(void)
+{
+    const char *path = "D:\\ROLLBACK";
+    long fd = Fcreate(path,0);
+    long saved[4], after[4], offset;
+
+    CHECK(fd >= 0);
+    CHECK(Pseteuid(65534U) == 65534);
+    CHECK(Dfree(saved,4) == 0 && saved[0] == 1);
+    offset = 12 * saved[2];
+    CHECK(Fseek(offset,fd,0) == offset && Fwrite(fd,1,"x") == -91);
+    CHECK(Fseek(0,fd,2) == 0 && Dfree(after,4) == 0 && after[0] == saved[0]);
+    CHECK(Pseteuid(0) == 0);
+    CHECK(Fclose(fd) == 0 && Fdelete(path) == 0);
+    return 0;
+}
+
+static int review_regressions(void)
+{
+    const char *path = "D:\\New readonly.dat";
+    long fd, gap_size = 63, space[4];
+    unsigned i;
+
+    CHECK(Ddelete("D:\\PADDED") == -83);
+    CHECK(read_byte("D:\\PADDED\\KEEP") == 'k');
+    CHECK(Fdelete("D:\\PADDED\\KEEP") == 0 && Ddelete("D:\\PADDED") == 0);
+    fd = Fcreate(path,1);
+    CHECK(fd >= 0 && Fwrite(fd,1,"r") == 1 && Fclose(fd) == 0);
+    CHECK(Fattrib(path,0,0) == 1);
+    CHECK(Fopen(path,1) < 0 && Fdelete(path) == 0);
+    fd = Fopen("D:\\GapWrite.dat",2);
+    CHECK(fd >= 0 && Fseek(63,fd,0) == 63 && Fwrite(fd,1,"s") == 1);
+    CHECK(Fseek(0,fd,0) == 0 && Fread(fd,64,actual) == 64);
+    CHECK(actual[0] == 'p' && actual[63] == 's');
+    for (i = 1; i < 63; i++) CHECK(actual[i] == 0);
+    CHECK(Fclose(fd) == 0);
+    fd = Fopen("D:\\GapSize.dat",2);
+    CHECK(fd >= 0 && Fcntl(fd,(long)&gap_size,FTRUNCATE_CMD) == 0);
+    CHECK(Fread(fd,64,actual) == 63 && actual[0] == 'p');
+    for (i = 1; i < 63; i++) CHECK(actual[i] == 0);
+    CHECK(Fclose(fd) == 0);
+    CHECK(Dcreate("D:\\Old") == 0 && Dcreate("D:\\New") == 0);
+    CHECK(Dcreate("D:\\Old\\Child") == 0);
+    fd = Fcreate("D:\\New\\MARKER",0);
+    CHECK(fd >= 0 && Fwrite(fd,1,"n") == 1 && Fclose(fd) == 0);
+    CHECK(Frename(0,"D:\\Old\\Child","D:\\New") == -85);
+    CHECK(read_byte("D:\\Old\\Child\\..\\..\\Readme") == 'a');
+    CHECK(Frename(0,"D:\\Old\\Child","D:\\New\\Child") == 0);
+    CHECK(read_byte("D:\\New\\Child\\..\\MARKER") == 'n');
+    CHECK(Frename(0,"D:\\New","D:\\New\\Child\\Cycle") < 0);
+    CHECK(Ddelete("D:\\New\\Child") == 0 && Fdelete("D:\\New\\MARKER") == 0);
+    CHECK(Ddelete("D:\\New") == 0 && Ddelete("D:\\Old") == 0);
+
+    CHECK(Psetegid(65534U) == 65534 && Pseteuid(65534U) == 65534);
+    CHECK(Fopen("D:\\WideUid.dat",0) < 0 && Fopen("D:\\WideGid.dat",0) < 0);
+    CHECK(Fchmod("D:\\WideUid.dat",0644) < 0 && Fattrib("D:\\WideUid.dat",1,1) < 0);
+    CHECK(Dfree(space,5) == 0 && space[0] == 0);
+    CHECK(Pseteuid(0) == 0 && Psetegid(0) == 0);
+    CHECK(read_byte("D:\\WideUid.dat") == 'p' && read_byte("D:\\WideGid.dat") == 'p');
+    return 0;
+}
+
 static int probe(void)
 {
     const char *path = "D:\\New Directory\\Written long file.bin";
@@ -34,6 +96,7 @@ static int probe(void)
     unsigned short timestamp[2] = {(12 << 11) | (34 << 5), (46 << 9) | (2 << 5) | 3};
     unsigned short read_timestamp[2];
 
+    CHECK(rollback_probe() == 0);
     CHECK(read_byte("D:\\Readme") == 'a');
     CHECK(read_byte("D:\\README") == 'b');
     CHECK(read_byte("D:\\pre-existing symlink") == 'a');
@@ -103,6 +166,7 @@ static int probe(void)
     CHECK(Fdelete("D:\\new symbolic link") == 0);
     fd = Fcreate("D:\\Result.txt",0);
     CHECK(fd >= 0 && Fwrite(fd,6,"result") == 6 && Fclose(fd) == 0);
+    CHECK(review_regressions() == 0);
     CHECK(Sync() == 0);
     return 0;
 }

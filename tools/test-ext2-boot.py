@@ -25,6 +25,16 @@ def make_ext2(work, blocksize, inode_size, revision):
     (seed / "block symlink").symlink_to("./" * 32 + "Readme")
     (seed / "Extended.txt").write_bytes(b"e")
     os.link(seed / "Readme", seed / "hard link to Readme")
+    for name in ("GapWrite.dat", "GapSize.dat", "WideUid.dat", "WideGid.dat"):
+        (seed / name).write_bytes(b"p")
+    (seed / "PADDED").mkdir()
+    (seed / "PADDED" / "KEEP").write_bytes(b"k")
+    # Keep the reserve within e2fsck's valid range while leaving precisely
+    # one allocatable block for the rollback probe's ordinary account.
+    with (seed / "filler").open("wb") as filler:
+        chunk = b"x" * (1 << 20)
+        for _ in range(40):
+            filler.write(chunk)
     volume = work / "ext2.img"
     with volume.open("wb") as image:
         image.truncate(64 << 20)
@@ -33,6 +43,24 @@ def make_ext2(work, blocksize, inode_size, revision):
             "-I", str(inode_size), "-d", seed, *opts, volume)
     if revision:
         checked("debugfs", "-w", "-R", "ea_set /Extended.txt user.ptos fixture", volume)
+    for name, changes in (("WideUid.dat", ("uid 100000", "mode 0100600")),
+                          ("WideGid.dat", ("gid 100000", "mode 0100040"))):
+        for change in changes:
+            checked("debugfs", "-w", "-R", f"set_inode_field /{name} {change}", volume)
+    padded_entries = (("/PADDED", 9, b"!"), ("/GapWrite.dat", 1, b"!" * 63),
+                      ("/GapSize.dat", 1, b"!" * 63))
+    for name, offset, padding in padded_entries:
+        block, = checked("debugfs", "-R", f"blocks {name}", volume).split()
+        with volume.open("r+b") as image:
+            image.seek(int(block) * blocksize + offset)
+            image.write(padding)
+    # Give regular users one free data block so an indirect write has to
+    # roll back the table allocation when it cannot allocate the leaf.
+    with volume.open("r+b") as image:
+        image.seek(1024 + 12)
+        free, = struct.unpack("<I", image.read(4))
+        image.seek(1024 + 8)
+        image.write(struct.pack("<I", free - 1))
     if not revision:
         # A featureless 128-byte inode image uses the original layout.
         # e2fsprogs releases disagree on whether mke2fs exposes -r.
@@ -78,6 +106,9 @@ def probe(args, work, blocksize, inode_size, revision):
     volume = make_ext2(work, blocksize, inode_size, revision)
     immutable = bytearray(volume.read_bytes())
     struct.pack_into("<H", immutable, 1024 + 58, 2)  # EXT2_ERROR_FS forces read-only
+    # All free blocks are reserved on this fixture. Dfree must report zero
+    # for regular accounts, while root can still see the physical free space.
+    immutable[1024 + 8:1024 + 12] = immutable[1024 + 12:1024 + 16]
     immutable[1024 + 120:1024 + 136] = b"PTEXT2RO".ljust(16, b"\0")
     unsupported = bytearray(immutable)
     struct.pack_into("<I", unsupported, 1024 + 76, 1)  # dynamic revision
@@ -106,6 +137,7 @@ def probe(args, work, blocksize, inode_size, revision):
             image.write(struct.pack("<4xB3xII", 0x83, (start + index * volume_size) // 512,
                                     volume_size // 512))
 
+    print(f"Booting ext2 {args.target}, {blocksize}-byte blocks, revision {revision}", flush=True)
     serial = work / "boot.log"
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
     with serial.open("wb") as stream:

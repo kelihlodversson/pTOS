@@ -97,6 +97,17 @@ LONG ext2_free_block(COOKIE *inode, ULONG block)
     return E_OK;
 }
 
+ULONG ext2_available_blocks(const SI *s)
+{
+    const ext2_si *info = &s->sbi;
+    ULONG free = le2cpu32(info->s_sb->s_free_blocks_count);
+    UWORD uid = p_geteuid();
+
+    if (!uid || uid == info->s_resuid || (info->s_resgid && p_getegid() == info->s_resgid))
+        return free;
+    return free > info->s_r_blocks_count ? free - info->s_r_blocks_count : 0;
+}
+
 long ext2_new_block(COOKIE *inode, ULONG goal, long *error)
 {
     SI *s = inode->s;
@@ -106,8 +117,7 @@ long ext2_new_block(COOKIE *inode, ULONG goal, long *error)
     BOOL scan_start = FALSE;
 
     *error = ENOSPC;
-    if (!free || (free <= info->s_r_blocks_count && p_geteuid() &&
-                  p_geteuid() != info->s_resuid && (!info->s_resgid || p_getegid() != info->s_resgid)))
+    if (!ext2_available_blocks(s))
         return 0;
     if (goal >= info->s_first_data_block && goal < info->s_blocks_count) {
         ULONG adjusted = goal - info->s_first_data_block;

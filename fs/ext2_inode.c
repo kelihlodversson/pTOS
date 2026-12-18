@@ -488,6 +488,9 @@ rollback:
                 break;
             }
             *allocated[i] = 0;
+            if (i)
+                bio_MARK_MODIFIED(&bio,held[i - 1]);
+            mark_inode_dirty(inode);
             inode->in.i_blocks = cpu2le32(le2cpu32(inode->in.i_blocks) - sectors);
         }
     }
