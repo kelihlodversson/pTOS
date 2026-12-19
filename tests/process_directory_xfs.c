@@ -524,11 +524,15 @@ static void test_alias_paths(void)
 static void test_system_root_binding(void)
 {
     CHECK(xfs_alias_drive(3,2) == E_OK);
+    lookup_error = EFILNF;
+    CHECK(xfs_open_boot_config(3,FALSE) == EFILNF && last_device == 2);
+    CHECK(xfs_open_boot_config(3,TRUE) == EFILNF && last_device == 3);
+    lookup_error = 0;
     CHECK(xfs_bind_system_root(3,TRUE) == E_OK);
     CHECK(xfs_do_chdir("U:/SUB") == E_OK && last_device == 3);
     xfs_invalidate_fat_drive(3);
     CHECK(xfs_do_chdir("U:/REPLACEMENT") == EDRIVE);
-    CHECK(xfs_override_system_root(3) == E_OK);
+    CHECK(xfs_bind_root_alias(3,FALSE) == E_OK);
     CHECK(xfs_do_chdir("U:/SUB") == E_OK && last_device == 2);
     CHECK(xfs_unbind_drive(ROOTFS_DRIVE) == E_OK);
     CHECK(xfs_unbind_drive(3) == E_OK);

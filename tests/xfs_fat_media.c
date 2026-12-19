@@ -3,6 +3,7 @@
 #include "emutos.h"
 #include "ptos_xfs_bio.h"
 #include "xfs_bio_disk.h"
+#include "xfs_namespace.h"
 #include "fs.h"
 #include "mint_fat.h"
 #include "gemerror.h"
@@ -15,6 +16,13 @@
 #include "xfs/bio_host.h"
 
 UWORD current_time, current_date;
+static unsigned media_retirements;
+
+void xfs_invalidate_fat_drive(WORD drive)
+{
+    CHECK(drive == 3);
+    media_retirements++;
+}
 
 int kprintf(const char *fmt, ...)
 {
@@ -360,6 +368,7 @@ int main(int argc, char **argv)
     changed = 1;
     CHECK(fp.dev->write(&fp, "bad", 3) == E_CHNG);
     CHECK(!fat->root(3, &fresh));
+    CHECK(media_retirements == 1);
     CHECK(fat->getxattr(&fp.fc, &attributes) == E_CHNG);
     CHECK(fat->rewinddir(&cursor) == E_CHNG);
     CHECK(fat->readdir(&cursor, record, sizeof(record), &child) == E_CHNG);

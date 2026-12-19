@@ -84,13 +84,13 @@ static void register_efi_boot(UWORD unit, ULONG start, ULONG size, const UBYTE *
 #define TRACK_EFI_BOOT_PARTITION 0
 #endif
 
-WORD boot_config_device(void)
+WORD boot_firmware_device(void)
 {
 #if TRACK_EFI_BOOT_PARTITION
-    if (efi_boot_device != EDRIVE)
-        return efi_boot_device;
+    return efi_boot_device;
+#else
+    return EDRIVE;
 #endif
-    return bootdev;
 }
 
 #if BYTE_ORDER == BIG_ENDIAN

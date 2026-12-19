@@ -100,9 +100,10 @@ long xopen_bounded(const char *path, WORD mode, LONG max_fd)
     return open_fixture(path, mode);
 }
 
-LONG xfs_open_boot_config(WORD device)
+LONG xfs_open_boot_config(WORD device, BOOL physical)
 {
     assert(device == 2);
+    assert(!physical);
     return open_fixture("C:\\PTOS.INI", RO_MODE);
 }
 
@@ -326,7 +327,7 @@ static void redirect_vectors(void)
 int main(void)
 {
     parent.p_curdrv = 2;
-    binfmt_boot_init(bootdev);
+    binfmt_boot_init(bootdev,FALSE);
     reset(NORMAL);
     assert(load() == 0 && interpreter_opens == 1 && !allocations && !handles);
     reset(CLOSE_PROBE);

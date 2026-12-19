@@ -88,7 +88,7 @@ typedef struct {
     DL_START_VECTORS vectors;
 } BINFMT_LAUNCH;
 
-void binfmt_boot_init(WORD device);
+void binfmt_boot_init(WORD device, BOOL physical);
 LONG binfmt_bind_system_root(WORD override, BOOL require_ext2);
 const PTOS_FS_DEFAULTS *binfmt_fs_defaults(BOOL ramfs);
 void binfmt_release_environment(BINFMT_LAUNCH *launch);

@@ -1111,7 +1111,7 @@ void biosmain(void)
     BOOL show_initinfo;         /* TRUE if welcome screen must be displayed */
     ULONG shiftbits;
     WORD root_override = -1;
-    WORD boot_volume;
+    WORD firmware_boot;
     LONG root_status;
 
     bios_init();                /* Initialize the BIOS */
@@ -1129,9 +1129,9 @@ void biosmain(void)
     if (FIRST_BOOT)
         bootdev = default_bootdev;
 #endif
-    boot_volume = boot_config_device();
-    if (boot_volume >= 0 && boot_volume < BLKDEVNUM)
-        bootdev = boot_volume;
+    firmware_boot = boot_firmware_device();
+    if (firmware_boot >= 0 && firmware_boot < BLKDEVNUM)
+        bootdev = firmware_boot;
 
 #if CONF_WITH_ROM_DATA_TEST
     rom_data_test();
@@ -1170,15 +1170,21 @@ void biosmain(void)
 #endif
 
 #if CONF_WITH_BINFMT
-    binfmt_boot_init(boot_volume); /* Read BOOT before selecting ROOT. */
+    {
+        WORD boot_volume = firmware_boot == EDRIVE ? bootdev : firmware_boot;
+
+#if CONF_WITH_PT_LOGIN
+        mint_fat_protect_boot_volume(boot_volume);
+#endif
+        binfmt_boot_init(boot_volume,firmware_boot != EDRIVE || CONF_WITH_PT_LOGIN);
+    }
     mint_fat_configure(binfmt_fs_defaults(FALSE));
 #if CONF_WITH_RAMFS
     ram_xfs_configure(binfmt_fs_defaults(TRUE));
 #endif
     root_status = binfmt_bind_system_root(root_override,CONF_WITH_PT_LOGIN);
 #else
-    root_status = root_override < 0 ? xfs_bind_system_root(bootdev,FALSE) :
-                                      xfs_override_system_root(root_override);
+    root_status = xfs_bind_root_alias(root_override < 0 ? bootdev : root_override,FALSE);
 #endif
     if (root_status < 0) {
         kcprintf("System root: cannot mount U: (%ld)\n",(long)root_status);

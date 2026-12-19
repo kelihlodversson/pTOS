@@ -256,7 +256,7 @@ LONG xfs_bind_system_root(WORD device, BOOL require_media)
     return xfs_install_root(xfs_block_mount(device),device,require_media);
 }
 
-LONG xfs_override_system_root(WORD alias)
+LONG xfs_bind_root_alias(WORD alias, BOOL require_media)
 {
     XFS_ALIAS source;
 
@@ -264,8 +264,8 @@ LONG xfs_override_system_root(WORD alias)
         return EDRIVE;
     source = xfs_alias(alias);
     if (!source.mount)
-        return xfs_bind_system_root(alias,FALSE);
-    return xfs_install_root(source.mount,source.device,FALSE);
+        return xfs_bind_system_root(alias,require_media);
+    return xfs_install_root(source.mount,source.device,require_media);
 }
 
 BOOL xfs_system_root_present(void)
@@ -1387,18 +1387,20 @@ static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private,
     return result;
 }
 
-LONG xfs_open_boot_config(WORD device)
+LONG xfs_open_boot_config(WORD device, BOOL physical)
 {
     XFS_RESOLVED target = {0};
     XFS_FILE *file;
     XFS_DISK_FAILURE failure;
     LONG rc;
 
-    if (device < 0 || device >= XFS_BIO_DEVICE_COUNT)
+    if (device < 0 || device >= XFS_BIO_DEVICE_COUNT || (!physical && !valid_alias(device)))
         return EDRIVE;
     target.drive = device;
-    target.binding.mount = xfs_block_mount(device);
-    target.binding.device = device;
+    target.binding = physical ? (XFS_ALIAS){ .mount = xfs_block_mount(device), .device = device } :
+                                xfs_alias(device);
+    if (!target.binding.mount)
+        return EDRIVE;
     rc = xfs_try_walk_path(run,"\\PTOS.INI",XFS_OPEN_PATH,FALSE,&target,&failure);
     if (rc >= 0) {
         rc = target.name[0] ?

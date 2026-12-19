@@ -17,6 +17,8 @@ volume. To choose another volume, place [filesystem] fsroot = uuid:<id>
 in the boot volume's PTOS.INI. See doc/binfmt.txt for the root selection
 rules and doc/ext2.txt for supported ext2 formats. On UEFI keep BOOTX64.EFI
 on a FAT EFI System Partition (GPT ESP or MBR type 0xEF).
+The FAT boot volume belongs to root and only root can write to it through
+its drive letter or the V: volume catalogue.
 
 Ext2 names are case-sensitive. Copy pt/login.app to the system root as
 LOGIN.APP, emudesk.prg as EMUDESK.PRG, and obj/ldso/runtime/GEMSYS to GEMSYS

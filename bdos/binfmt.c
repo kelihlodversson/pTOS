@@ -23,6 +23,7 @@
 
 static BINFMT_REGISTRY registry;
 static WORD config_device;
+static BOOL config_is_physical;
 
 static void *allocate(ULONG size)
 {
@@ -48,7 +49,7 @@ static void report(ULONG line, const char *message, void *argument)
     kcprintf("PTOS.INI:%lu: %s\n", (unsigned long)line, message);
 }
 
-void binfmt_boot_init(WORD device)
+void binfmt_boot_init(WORD device, BOOL physical)
 {
     struct config_work {
         BINFMT_PARSER parser;
@@ -62,12 +63,13 @@ void binfmt_boot_init(WORD device)
     memset(&registry, 0, sizeof(registry));
     registry.rootdrive = ROOTFS_DRIVE;
     config_device = device;
+    config_is_physical = physical;
     if (device < 0 || device >= XFS_BIO_DEVICE_COUNT) {
         kcprintf("PTOS.INI: invalid boot drive\n");
         registry.root.invalid = TRUE;
         return;
     }
-    handle = xfs_open_boot_config(device);
+    handle = xfs_open_boot_config(device,physical);
     if (handle == EFILNF || handle == EPTHNF) return;
     if (handle < 0) {
         kcprintf("PTOS.INI: cannot open boot configuration (%ld)\n", (long)handle);
@@ -146,10 +148,8 @@ LONG binfmt_bind_system_root(WORD override, BOOL require_ext2)
     LONG device = config_device;
     LONG rc;
 
-    if (bootdev >= 0 && bootdev < BLKDEVNUM && (drvbits & (1UL << bootdev)))
-        device = bootdev;
     if (override >= 0 && !require_ext2)
-        return xfs_override_system_root(override);
+        return xfs_bind_root_alias(override,FALSE);
     if (root->invalid)
         return EINVAL;
     if (root->specified) {
@@ -160,6 +160,11 @@ LONG binfmt_bind_system_root(WORD override, BOOL require_ext2)
         }
         if (device < 0 && !root->fallback)
             return device;
+    } else if (require_ext2) {
+        device = default_bootdev;
+    } else if (!config_is_physical || (bootdev >= 0 && bootdev < BLKDEVNUM &&
+                                      (drvbits & (1UL << bootdev)))) {
+        return xfs_bind_root_alias(bootdev,FALSE);
     }
     if (device >= 0) {
 #if CONF_WITH_EXT2
@@ -179,7 +184,8 @@ LONG binfmt_bind_system_root(WORD override, BOOL require_ext2)
         return EMEDIA;
     }
 #endif
-    return xfs_bind_system_root(config_device,TRUE);
+    return config_is_physical ? xfs_bind_system_root(config_device,TRUE) :
+                                xfs_bind_root_alias(config_device,TRUE);
 }
 
 const PTOS_FS_DEFAULTS *binfmt_fs_defaults(BOOL ramfs)
