@@ -120,8 +120,12 @@ static void test_volumefs(void)
     BOOL found = FALSE;
 
     ptest_assert_msg(Drvmap() & (1L << VOLUMEFS_DRIVE),"V: is an ordinary GEMDOS drive");
+    ptest_assert_msg(Dreadlabel("V:\\",label,sizeof(label)) == 0 && !strcmp(label,"Volumes") &&
+                     Dwritelabel("V:\\","Other") == -36,"V: has a fixed Volumes label");
     ptest_assert_msg(Dcreate("V:\\ROOTFILE") == -36,"the V: directory only contains mounts");
     if (Dreadlabel("C:\\",label,sizeof(label)) != 0 || strcmp(label,"PTOS")) return;
+    ptest_assert_msg(Dreadlabel("V:\\C",record,sizeof(record)) == 0 && !strcmp(record,label),
+                     "a mounted volume on V: keeps its own label");
     strcat(path,label);
     strcat(path,"\\VOLTEST.DAT");
     fd = Fcreate(path,0);

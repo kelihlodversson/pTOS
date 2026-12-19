@@ -198,6 +198,7 @@ LONG acsi_ioctl(UWORD dev, UWORD ctrl, void *arg)
 {
     LONG rc = ERR;
     ULONG *info = arg;
+    DISK_INQUIRY *inquiry = arg;
 
     switch(ctrl) {
     case GET_DISKINFO:
@@ -221,9 +222,10 @@ LONG acsi_ioctl(UWORD dev, UWORD ctrl, void *arg)
                 return EUNDEV;
             /* Zero terminate vendor & product ID. */
             dskbufp[32] = 0;
-            strcpy(arg, (char *)&dskbufp[8]);
+            strcpy(inquiry->name, (char *)&dskbufp[8]);
+            inquiry->removable = (dskbufp[1] & INQUIRY_RMB) != 0;
         } else {
-            strcpy(arg, "ACSI Disk");
+            strcpy(inquiry->name, "ACSI Disk");
             rc = 0; /* Don't return an error. */
         }
         break;
