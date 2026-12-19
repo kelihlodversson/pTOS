@@ -567,7 +567,7 @@ void disk_rescan(UWORD unit)
 
 #if CONF_WITH_XFS_BIO
     xfs_bio_disk_lost(unit);
-#if CONF_WITH_VOLUMEFS
+#if XFS_BIO_PARTITION_SLOTS
     xfs_bio_forget_partitions(unit);
 #endif
 #endif
