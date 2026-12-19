@@ -12,8 +12,9 @@ Boot configuration
 ------------------
 Read exactly \PTOS.INI from the boot volume before selecting the system root
 or starting any console, AUTO or user program. A C: boot reads C:\PTOS.INI,
-a D: boot reads D:\PTOS.INI. On UEFI, a dedicated EFI System Partition can
-supply the file when its partition identity matches the firmware boot path.
+a D: boot reads D:\PTOS.INI. On UEFI, a partition identity from the firmware
+boot path can locate either an ordinary boot partition or a dedicated EFI
+System Partition.
 The current drive and working directory are not searched. A missing file is
 normal. An unreadable or oversized file produces a diagnostic and installs no
 configured handlers. Shebangs remain available without a configuration file.

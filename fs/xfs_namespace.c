@@ -13,6 +13,7 @@
 #include "portab.h"
 #include "xfs.h"
 #include "rootfs.h"
+#include "volumefs.h"
 #include "fpipe.h"
 #include "fs.h"
 #include "mint_fat.h"
@@ -238,27 +239,33 @@ LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD devic
     return xfs_bind_drive(alias,mount,device,TRUE);
 }
 
-LONG xfs_bind_system_root(WORD device, BOOL require_media)
+static LONG xfs_install_root(const struct ptos_xfs_mount *mount, WORD device, BOOL require_media)
 {
-    XFS_ALIAS source = {0};
-    LONG rc;
-
-    if (device < 0 || device >= XFS_BIO_DEVICE_COUNT || device == ROOTFS_DRIVE)
-        return EDRIVE;
-    if (valid_alias(device))
-        source = xfs_alias(device);
-    if (!source.mount)
-        source = (XFS_ALIAS){ .mount = xfs_block_mount(device), .device = device };
-#if CONF_WITH_VOLUMEFS
-    if (source.mount == volumefs_mount())
-        return EDRIVE;
-#endif
-    rc = xfs_bind_drive(ROOTFS_DRIVE,source.mount,source.device,require_media);
+    LONG rc = xfs_bind_drive(ROOTFS_DRIVE,mount,device,require_media);
     if (rc == E_OK) {
         root_requires_media = require_media;
         root_detached = FALSE;
     }
     return rc;
+}
+
+LONG xfs_bind_system_root(WORD device, BOOL require_media)
+{
+    if (device < 0 || device >= XFS_BIO_DEVICE_COUNT)
+        return EDRIVE;
+    return xfs_install_root(xfs_block_mount(device),device,require_media);
+}
+
+LONG xfs_override_system_root(WORD alias)
+{
+    XFS_ALIAS source;
+
+    if (!valid_alias(alias) || alias == ROOTFS_DRIVE || alias == VOLUMEFS_DRIVE)
+        return EDRIVE;
+    source = xfs_alias(alias);
+    if (!source.mount)
+        return xfs_bind_system_root(alias,FALSE);
+    return xfs_install_root(source.mount,source.device,FALSE);
 }
 
 BOOL xfs_system_root_present(void)
@@ -1378,6 +1385,33 @@ static LONG xfs_alloc_handle(XFS_FILE *file, UWORD mode, BOOL process_private,
         return ENHNDL;
     }
     return result;
+}
+
+LONG xfs_open_boot_config(WORD device)
+{
+    XFS_RESOLVED target = {0};
+    XFS_FILE *file;
+    XFS_DISK_FAILURE failure;
+    LONG rc;
+
+    if (device < 0 || device >= XFS_BIO_DEVICE_COUNT)
+        return EDRIVE;
+    target.drive = device;
+    target.binding.mount = xfs_block_mount(device);
+    target.binding.device = device;
+    rc = xfs_try_walk_path(run,"\\PTOS.INI",XFS_OPEN_PATH,FALSE,&target,&failure);
+    if (rc >= 0) {
+        rc = target.name[0] ?
+             xfs_try_open(&target.directory,target.name,&target.next,RO_MODE,0,FALSE,FALSE,&file,&failure) :
+             EFILNF;
+    }
+    xfs_release_path(&target);
+    if (rc < 0)
+        return rc;
+    rc = xfs_alloc_handle(file,RO_MODE,FALSE,0,INT16_MAX);
+    if (rc < 0)
+        xfs_close_file(file);
+    return rc;
 }
 
 LONG xfs_publish_private_device(XFS_FILE *file)

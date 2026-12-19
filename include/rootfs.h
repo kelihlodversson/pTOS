@@ -12,6 +12,7 @@ static inline BOOL rootfs_visible(LONG drives)
 }
 
 LONG xfs_bind_system_root(WORD device, BOOL require_media);
+LONG xfs_override_system_root(WORD alias);
 BOOL xfs_system_root_present(void);
 
 #ifdef TARGET_PC_X86_64_EFI
@@ -25,5 +26,6 @@ extern EFI_BOOT_PARTITION efi_boot_partition;
 
 /* A dedicated firmware partition can have a private BIO device number. */
 WORD boot_config_device(void);
+LONG xfs_open_boot_config(WORD device);
 
 #endif

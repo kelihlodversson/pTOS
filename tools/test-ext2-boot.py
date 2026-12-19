@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import struct
 import subprocess
@@ -234,22 +235,35 @@ def probe(args, work, blocksize, inode_size, revision):
     print(f"Native ext2 {args.target}, {blocksize}-byte blocks, {inode_size}-byte inodes, revision {revision}: PASS")
 
 
-def choose_root(machine, serial):
+def choose_root(machine, serial, deadline):
+    pending = bytearray()
+
+    def receive():
+        while b"\n" not in pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([machine.stdout], [], [], remaining)[0]:
+                raise RuntimeError("timed out waiting for QEMU's monitor")
+            data = os.read(machine.stdout.fileno(), 4096)
+            if not data:
+                raise RuntimeError("QEMU closed its monitor")
+            pending.extend(data)
+        line, _, rest = pending.partition(b"\n")
+        pending[:] = rest
+        return json.loads(line)
+
     def command(name, **arguments):
         machine.stdin.write(json.dumps({"execute": name, "arguments": arguments}) + "\n")
         machine.stdin.flush()
-        while line := machine.stdout.readline():
-            response = json.loads(line)
+        while True:
+            response = receive()
             if "error" in response:
                 raise RuntimeError(response)
             if "return" in response:
                 return
-        raise RuntimeError("QEMU closed its monitor")
 
-    assert "QMP" in json.loads(machine.stdout.readline())
+    assert "QMP" in receive()
     command("qmp_capabilities")
-    end = time.monotonic() + 40
-    while machine.poll() is None and time.monotonic() < end:
+    while machine.poll() is None and time.monotonic() < deadline:
         output = serial.read_bytes()
         if b"Press key 'X' to use X: as root" in output:
             row, = [line for line in output.splitlines() if b"GEMDOS drives" in line]
@@ -306,7 +320,8 @@ def probe_system_root(args, work, case):
     (boot / "PTOS.INI").write_text(f"[filesystem]\nfsroot = uuid:{selected}\nroot_fallback = {fallback}\n"
                                   "[fat]\nuid = 42\n")
     (system / "PTOS.INI").write_text("[filesystem]\nfsroot = invalid\n")
-    (system / "ROOTBOOT.DAT").write_bytes({"esp": b"C", "gpt": b"C", "reordered": b"E"}.get(case, b"D"))
+    marker = {"esp": b"C", "gpt": b"C", "reordered": b"E", "ordinary": b"E"}.get(case, b"D")
+    (system / "ROOTBOOT.DAT").write_bytes(marker)
     (system / "SUB").mkdir()
     if args.target == "x32":
         efi = boot / "EFI" / "BOOT"
@@ -331,6 +346,26 @@ def probe_system_root(args, work, case):
         (system / "ROOTBOOT.DAT").write_bytes(b"E")
         checked("mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-U", absent_uuid, "-d", system, volume)
         image_parts.append(volume.read_bytes())
+    elif case == "ordinary":
+        # Firmware boot is a regular FAT partition on D:. C: has a different
+        # PTOS.INI so reading the first BIOS drive cannot pass the test.
+        distractor = work / "PTOS.INI"
+        distractor.write_text("[filesystem]\nfsroot = invalid\n")
+        other = work / "other.img"
+        checked("sh", ROOT / "tools/mkhdisk.sh", other, str(4 << 20), distractor)
+        with disk.open("r+b") as image, other.open("rb") as source:
+            other_start = image.seek(0, os.SEEK_END)
+            source.seek(2048 * 512)
+            shutil.copyfileobj(source, image)
+            root_start = image.tell()
+            image.write(root)
+            image.seek(440)
+            image.write(struct.pack("<I", 0x50544f53))
+            image.seek(446)
+            image.write(struct.pack("<4xB3xII", 0x0e, other_start // 512, (root_start - other_start) // 512))
+            image.write(struct.pack("<B3xB3xII", 0x80, 0x0e, 2048, other_start // 512 - 2048))
+            image.write(struct.pack("<4xB3xII", 0x83, root_start // 512, size // 512))
+        image_parts = []
     with disk.open("r+b") as image:
         start = image.seek(0, os.SEEK_END)
         for data in image_parts:
@@ -354,6 +389,7 @@ def probe_system_root(args, work, case):
         "gpt": b"Native system root: drive C PASS",
         "reordered": b"Native system root: drive E PASS",
         "override": b"Native system root: drive E PASS",
+        "ordinary": b"Native system root: drive E PASS",
     }.get(case, b"Native system root: drive D PASS")
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
     with serial.open("wb") as stream:
@@ -367,7 +403,7 @@ def probe_system_root(args, work, case):
             deadline = time.monotonic() + (180 if terminal else 60)
             try:
                 if qmp:
-                    choose_root(machine, serial)
+                    choose_root(machine, serial, deadline)
                 while machine.poll() is None and time.monotonic() < deadline:
                     output = serial.read_bytes()
                     if expected in output or b"Native system root: FAIL" in output:
@@ -395,7 +431,7 @@ def main():
     if args.root_only:
         cases = ["separate", "reordered", "missing", "fallback", "duplicate"]
         if args.target == "x32":
-            cases.extend(("esp", "gpt", "override"))
+            cases.extend(("esp", "gpt", "ordinary", "override"))
         for case in cases:
             with tempfile.TemporaryDirectory(prefix="ptos-system-root-") as directory:
                 probe_system_root(args, Path(directory), case)

@@ -5151,6 +5151,7 @@ void mint_fat_retire(WORD drv)
     root->retired = TRUE;
     root->links++;
     rel_cookie(root);
+    xfs_invalidate_fat_drive(drv);
 }
 
 static long _cdecl

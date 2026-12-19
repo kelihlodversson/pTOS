@@ -55,7 +55,6 @@ void binfmt_boot_init(WORD device)
         char line[BINFMT_LINE + 2];
         UBYTE input[256];
     } *work;
-    char path[] = "V:\\PART000\\PTOS.INI";
     LONG handle, rc, closed;
     ULONG line = 1, used = 0, total = 0, i;
     BOOL overlong = FALSE;
@@ -68,17 +67,7 @@ void binfmt_boot_init(WORD device)
         registry.root.invalid = TRUE;
         return;
     }
-    if (device < BLKDEVNUM) {
-        strcpy(path,"A:\\PTOS.INI");
-        path[0] += device;
-    } else {
-        unsigned offset = device - BLKDEVNUM + 1;
-
-        path[7] += offset / 100;
-        path[8] += offset / 10 % 10;
-        path[9] += offset % 10;
-    }
-    handle = kdos_fopen((long)path, 0);
+    handle = xfs_open_boot_config(device);
     if (handle == EFILNF || handle == EPTHNF) return;
     if (handle < 0) {
         kcprintf("PTOS.INI: cannot open boot configuration (%ld)\n", (long)handle);
@@ -160,7 +149,7 @@ LONG binfmt_bind_system_root(WORD override, BOOL require_ext2)
     if (bootdev >= 0 && bootdev < BLKDEVNUM && (drvbits & (1UL << bootdev)))
         device = bootdev;
     if (override >= 0 && !require_ext2)
-        return xfs_bind_system_root(override,FALSE);
+        return xfs_override_system_root(override);
     if (root->invalid)
         return EINVAL;
     if (root->specified) {

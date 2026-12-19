@@ -521,6 +521,20 @@ static void test_alias_paths(void)
     CHECK(acquired == released && !heap_objects);
 }
 
+static void test_system_root_binding(void)
+{
+    CHECK(xfs_alias_drive(3,2) == E_OK);
+    CHECK(xfs_bind_system_root(3,TRUE) == E_OK);
+    CHECK(xfs_do_chdir("U:/SUB") == E_OK && last_device == 3);
+    xfs_invalidate_fat_drive(3);
+    CHECK(xfs_do_chdir("U:/REPLACEMENT") == EDRIVE);
+    CHECK(xfs_override_system_root(3) == E_OK);
+    CHECK(xfs_do_chdir("U:/SUB") == E_OK && last_device == 2);
+    CHECK(xfs_unbind_drive(ROOTFS_DRIVE) == E_OK);
+    CHECK(xfs_unbind_drive(3) == E_OK);
+    CHECK(acquired == released && !heap_objects);
+}
+
 #if CONF_WITH_VOLUMEFS
 static long _cdecl volume_test_label(fcookie *cookie, char *out, int size)
 {
@@ -881,6 +895,7 @@ int main(void)
     parent_drive = child_drive = 2;
     test_link_path_capacity();
     test_alias_paths();
+    test_system_root_binding();
 #if CONF_WITH_VOLUMEFS
     test_volume_paths();
 #endif

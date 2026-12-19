@@ -5,6 +5,7 @@
 #include "string.h"
 #include "fs.h"
 #include "xfs.h"
+#include "rootfs.h"
 #include "proc.h"
 #include "bdosstub.h"
 #include "gemerror.h"
@@ -97,6 +98,12 @@ long xopen_bounded(const char *path, WORD mode, LONG max_fd)
 {
     assert(max_fd == INT32_MAX);
     return open_fixture(path, mode);
+}
+
+LONG xfs_open_boot_config(WORD device)
+{
+    assert(device == 2);
+    return open_fixture("C:\\PTOS.INI", RO_MODE);
 }
 
 LONG xfs_open_program(const char *path, XFS_FILE **out)

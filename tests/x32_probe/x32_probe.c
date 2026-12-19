@@ -701,6 +701,7 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
         break;
     case 'n': {
         int run_no;
+        s64 drive = gemdos(0x19, 0, 0);
 
         /* twice: the second child reuses what the first one released (its
          * kernel stack, its blocks) while this process's own frames are live
@@ -709,18 +710,19 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
         for (run_no = 0; run_no < 2; run_no++) {
             s64 rc = run_elf("X32HELLO.TOS", 0);
 
-            if (rc == -33)              /* EFILNF: not on the boot drive */
+            if (rc == -33)              /* EFILNF: not on the system drive */
                 pterm(0x100);
             if (rc != 0)
                 bad |= 1;               /* the child's exit code, or an error */
-            if (gemdos(0x19, 0, 0) != 0 && gemdos(0x19, 0, 0) != 2)
-                bad |= 2;               /* this process's calls still work */
+            if (gemdos(0x19, 0, 0) != drive)
+                bad |= 2;               /* the child preserved its parent's drive */
         }
         pterm(bad);
         break;
     }
     case 'q': {
         int run_no;
+        s64 drive = gemdos(0x19, 0, 0);
 
         for (run_no = 0; run_no < 10; run_no++) {
             s64 rc = run_elf("X32HELLO.TOS", "r");
@@ -730,19 +732,20 @@ void x32_probe_main(u64 basepage, u64 entry_type, u64 entry_rsp, u64 cs, u64 ss)
             if (rc != 0)
                 bad |= 1;
         }
-        if (gemdos(0x19, 0, 0) != 0 && gemdos(0x19, 0, 0) != 2)
+        if (gemdos(0x19, 0, 0) != drive)
             bad |= 2;
         pterm(bad);
         break;
     }
     case 'm': {
+        s64 drive = gemdos(0x19, 0, 0);
         s64 rc = run_elf("X32HELLO.TOS", "f");
 
         if (rc == -33)
             pterm(0x100);
         if (rc != 0xffff)
             bad |= 1;                   /* the faulting child's exit code */
-        if (gemdos(0x19, 0, 0) != 0 && gemdos(0x19, 0, 0) != 2)
+        if (gemdos(0x19, 0, 0) != drive)
             bad |= 2;                   /* this process's calls still work */
         pterm(bad);
         break;

@@ -52,26 +52,33 @@ extern LONG drvrem;                 /* bitmap of removable media drives */
 static WORD efi_boot_device;
 static BOOL scan_efi_boot;
 
-static void register_efi_boot(UWORD unit, ULONG start, ULONG size, const UBYTE *signature,
-                              UBYTE signature_type)
+static BOOL efi_boot_matches(ULONG start, ULONG size, const UBYTE *signature, UBYTE signature_type)
 {
     static const UBYTE empty[16];
     unsigned length = signature_type == 1 ? 4 : 16;
+
+    return scan_efi_boot && efi_boot_partition.signature_type == signature_type &&
+           efi_boot_partition.start == start && efi_boot_partition.size == size &&
+           memcmp(signature,empty,length) && !memcmp(signature,efi_boot_partition.signature,length);
+}
+
+static void record_efi_boot(int device)
+{
+    if (efi_boot_device != EDRIVE)
+        efi_boot_device = EEXIST;
+    else
+        efi_boot_device = device < 0 ? ENSMEM : device;
+}
+
+static void register_efi_boot(UWORD unit, ULONG start, ULONG size, const UBYTE *signature,
+                              UBYTE signature_type)
+{
     LONG no_letters = 0;
     char fat_id[] = "\0D\x0e"; /* The FAT driver also detects FAT32 from the BPB. */
 
-    if (!scan_efi_boot || efi_boot_partition.signature_type != signature_type ||
-        efi_boot_partition.start != start || efi_boot_partition.size != size ||
-        !memcmp(signature,empty,length) || memcmp(signature,efi_boot_partition.signature,length))
-        return;
-    if (efi_boot_device != EDRIVE) {
-        efi_boot_device = EEXIST;
-        return;
-    }
-    efi_boot_device = add_partition(unit,&no_letters,fat_id,start,size,
-                                    signature_type == 2 ? signature : NULL);
-    if (efi_boot_device < 0)
-        efi_boot_device = ENSMEM;
+    if (efi_boot_matches(start,size,signature,signature_type))
+        record_efi_boot(add_partition(unit,&no_letters,fat_id,start,size,
+                                     signature_type == 2 ? signature : NULL));
 }
 #else
 #define TRACK_EFI_BOOT_PARTITION 0
@@ -821,6 +828,8 @@ static WORD process_gpt(UWORD unit, LONG *devices_available)
     for (i=0; i<n; i++)
     {
         const GPT_ENTRY *entry = &physsect.gpt_entries[i%4];
+        ULONG size;
+        int device;
         if (i%4 == 0)
         {
             /* load next sector */
@@ -835,12 +844,13 @@ static WORD process_gpt(UWORD unit, LONG *devices_available)
         LBA64_TO_32(last_lba, entry->last_lba);
         if (!first_lba || last_lba < first_lba)
             continue;
+        size = last_lba - first_lba + 1;
 #if TRACK_EFI_BOOT_PARTITION
         {
             static const UBYTE esp_type[16] = {0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,
                                                 0xba,0x4b,0x00,0xa0,0xc9,0x3e,0xc9,0x3b};
             if (!memcmp(entry->parttype_guid,esp_type,sizeof(esp_type))) {
-                register_efi_boot(unit,first_lba,last_lba-first_lba+1,entry->part_guid,2);
+                register_efi_boot(unit,first_lba,size,entry->part_guid,2);
                 continue;
             }
         }
@@ -855,9 +865,13 @@ static WORD process_gpt(UWORD unit, LONG *devices_available)
             KDEBUG(("Supported GPT partition at entry %lu: start=%lu, end=%lu, type=$%02x%02x%02x\n",
                     i, first_lba, last_lba, pid[0], pid[1], pid[2]));
 
-            if (add_partition(unit,devices_available,pid,first_lba,last_lba-first_lba+1,
-                              entry->part_guid) < 0)
+            device = add_partition(unit,devices_available,pid,first_lba,size,entry->part_guid);
+            if (device < 0)
                 return -1;
+#if TRACK_EFI_BOOT_PARTITION
+            if (efi_boot_matches(first_lba,size,entry->part_guid,2))
+                record_efi_boot(device);
+#endif
         }
         else
         {
@@ -886,6 +900,11 @@ static WORD process_dos_mbr(UWORD unit, LONG *devices_available)
                                 /*  to traverse the list of linked extended partitions */
     ULONG next_extended;        /* start sector of next extended boot record */
     int i;
+#if TRACK_EFI_BOOT_PARTITION
+    UBYTE mbr_signature[4];
+
+    memcpy(mbr_signature,mbr->filler + 440,sizeof(mbr_signature));
+#endif
 
 #if CONF_WITH_GPT_SUPPORT
     /* check for protective MBR found in disks with GUID partition table */
@@ -901,6 +920,7 @@ static WORD process_dos_mbr(UWORD unit, LONG *devices_available)
 
         for (i = 0; i < 4; i++) {
             ULONG start, size;
+            int device;
             UBYTE type = mbr->entry[i].type;
             char pid[3];
 
@@ -928,7 +948,7 @@ static WORD process_dos_mbr(UWORD unit, LONG *devices_available)
 #if TRACK_EFI_BOOT_PARTITION
             case 0xef:
                 if (!extended_offs)
-                    register_efi_boot(unit,start,size,mbr->filler + 440,1);
+                    register_efi_boot(unit,start,size,mbr_signature,1);
                 break;
 #endif
             case 0x05:
@@ -951,8 +971,13 @@ static WORD process_dos_mbr(UWORD unit, LONG *devices_available)
             case 0x04:
             case 0x06:
             case 0x0e:
-                if (add_partition(unit,devices_available,pid,start+extended_offs,size,NULL) < 0)
+                device = add_partition(unit,devices_available,pid,start+extended_offs,size,NULL);
+                if (device < 0)
                     return -1;
+#if TRACK_EFI_BOOT_PARTITION
+                if (efi_boot_matches(start+extended_offs,size,mbr_signature,1))
+                    record_efi_boot(device);
+#endif
                 KINFO((" $%02x", type));
                 break;
             default:

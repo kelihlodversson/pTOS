@@ -25,11 +25,14 @@ static int read_byte(const char *path)
 static int root_probe(int marker)
 {
     char cwd[32], physical[] = "A:/ROOTBOOT.DAT";
-    const char *boot_marker = marker == 'C' ? "V:/PART001/BOOTONLY.DAT" : "C:/BOOTONLY.DAT";
+    char boot_file[] = "A:/BOOTONLY.DAT";
+    const char *boot_marker = marker == 'C' ? "V:/PART001/BOOTONLY.DAT" : boot_file;
     struct stat64 info;
+    long boot = Ssystem(11,0x446,0);
 
     CHECK(Dgetdrv() == 'U' - 'A');
-    CHECK(Ssystem(11,0x446,0) == 'C' - 'A');
+    CHECK(boot == 'C' - 'A' || (boot == 'D' - 'A' && marker == 'E'));
+    boot_file[0] += boot;
     CHECK(read_byte(boot_marker) == 'b');
     CHECK(stat64(boot_marker,&info) == 0 && info.st_uid == 42);
     CHECK(read_byte("/ROOTBOOT.DAT") == marker);
