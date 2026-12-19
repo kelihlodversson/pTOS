@@ -1193,8 +1193,7 @@ static LONG internal_inquire(UWORD unit, ULONG *blocksize, ULONG *deviceflags, c
     UWORD major = unit - NUMFLOPPIES;
     LONG ret;
     WORD bus, reldev;
-    char name[40] = "Disk";
-    ULONG flags = 0UL;
+    DISK_INQUIRY inquiry = { "Disk", FALSE };
     MAYBE_UNUSED(reldev);
     MAYBE_UNUSED(ret);
 
@@ -1210,34 +1209,34 @@ static LONG internal_inquire(UWORD unit, ULONG *blocksize, ULONG *deviceflags, c
     switch(bus) {
 #if CONF_WITH_ACSI
     case ACSI_BUS:
-        ret = acsi_ioctl(reldev,GET_DISKNAME,name);
+        ret = acsi_ioctl(reldev,GET_DISKNAME,&inquiry);
         break;
 #endif /* CONF_WITH_ACSI */
 #if CONF_WITH_SCSI
     case SCSI_BUS:
-        ret = scsi_ioctl(reldev,GET_DISKNAME,name);
+        ret = scsi_ioctl(reldev,GET_DISKNAME,&inquiry);
         break;
 #endif /* CONF_WITH_SCSI */
 #if CONF_WITH_IDE
     case IDE_BUS:
-        ret = ide_ioctl(reldev,GET_DISKNAME,name);
+        ret = ide_ioctl(reldev,GET_DISKNAME,&inquiry);
         break;
 #endif /* CONF_WITH_IDE */
 #if CONF_WITH_SDMMC
     case SDMMC_BUS:
-        ret = sd_ioctl(reldev,GET_DISKNAME,name);
-        flags = XH_TARGET_REMOVABLE;    /* medium is removable */
+        ret = sd_ioctl(reldev,GET_DISKNAME,&inquiry);
+        inquiry.removable = TRUE;
         break;
 #endif /* CONF_WITH_SDMMC */
 #if CONF_WITH_RASPI_EMMC
     case SDMMC_BUS:
-        ret = raspi_emmc_ioctl(reldev,GET_DISKNAME,name);
-        flags = XH_TARGET_REMOVABLE;    /* medium is removable */
+        ret = raspi_emmc_ioctl(reldev,GET_DISKNAME,&inquiry);
+        inquiry.removable = TRUE;
         break;
 #endif /* CONF_WITH_RASPI_EMMC */
 #if CONF_WITH_VIRTIO_BLK
     case VIRTIO_BUS:
-        ret = virtio_blk_ioctl(reldev,GET_DISKNAME,name);
+        ret = virtio_blk_ioctl(reldev,GET_DISKNAME,&inquiry);
         break;
 #endif /* CONF_WITH_VIRTIO_BLK */
     default:
@@ -1252,9 +1251,9 @@ static LONG internal_inquire(UWORD unit, ULONG *blocksize, ULONG *deviceflags, c
     if (blocksize)
         *blocksize = SECTOR_SIZE;   /* standard physical sector size on HDD */
     if (deviceflags)
-        *deviceflags = flags;
+        *deviceflags = inquiry.removable ? XH_TARGET_REMOVABLE : 0;
     if (productname)
-        strlcpy(productname,name,stringlen);
+        strlcpy(productname,inquiry.name,stringlen);
 
     return 0;
 }

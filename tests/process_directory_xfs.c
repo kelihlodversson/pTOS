@@ -13,6 +13,8 @@ PD *run = &parent;
 static FS_ERROR_STATE test_disk_error;
 FS_ERROR_STATE *fs_error_current(void) { return &test_disk_error; }
 LONG drvbits;
+LONG drvrem;
+BLKDEV blkdev[BLKDEVNUM];
 static UBYTE parent_dirs[NUMCURDIR], child_dirs[NUMCURDIR], grandchild_dirs[NUMCURDIR];
 static unsigned char live[4096];
 static BOOL release_reentry, removing;
@@ -386,6 +388,33 @@ static long _cdecl secondary_sync(void)
         return EWRITF;
     secondary_dirty = FALSE;
     return E_OK;
+}
+
+static void test_drive_removability(void)
+{
+    unsigned before;
+
+    blkdev[2].flags = blkdev[3].flags = DEVICE_VALID;
+    drvrem = 1UL << 3;
+    before = root_calls;
+    CHECK(xfs_drive_removable(2) == 0);
+    CHECK(xfs_drive_removable(3) == 1);
+    CHECK(xfs_drive_removable(4) == EDRIVE);
+    CHECK(xfs_drive_removable(20) == EDRIVE);
+    CHECK(root_calls == before);
+
+    CHECK(xfs_alias_drive(20, 2) == E_OK && xfs_alias_drive(22, 3) == E_OK);
+    CHECK(xfs_rebind_drive(23, &second_mount, 3) == E_OK);
+    before = root_calls;
+    CHECK(xfs_drive_removable(20) == 0);
+    CHECK(xfs_drive_removable(22) == 1);
+    CHECK(xfs_drive_removable(23) == EINVFN);
+    CHECK(root_calls == before);
+    CHECK(xfs_unbind_drive(20) == E_OK && xfs_unbind_drive(22) == E_OK &&
+          xfs_unbind_drive(23) == E_OK);
+    CHECK(acquired == released && !heap_objects);
+    blkdev[2].flags = blkdev[3].flags = 0;
+    drvrem = 0;
 }
 
 static void test_alias_paths(void)
@@ -900,6 +929,7 @@ int main(void)
     drvbits = (1L << 2) | (1L << 3) | (1L << 4);
     CHECK(xfs_do_open("A:/MISSING.TOS", RO_MODE) == EDRIVE);
     parent_drive = child_drive = 2;
+    test_drive_removability();
     test_link_path_capacity();
     test_alias_paths();
     test_system_root_binding();

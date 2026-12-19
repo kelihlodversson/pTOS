@@ -248,10 +248,10 @@ UBYTE cardreg[16];
         }
         if (card.type == CARDTYPE_SD) {
             cardreg[8] = '\0';
-            strcpy(arg,(const char *)cardreg+1);
+            strcpy(((DISK_INQUIRY *)arg)->name,(const char *)cardreg+1);
         } else {    /* must be MMC */
             cardreg[9] = '\0';
-            strcpy(arg,(const char *)cardreg+3);
+            strcpy(((DISK_INQUIRY *)arg)->name,(const char *)cardreg+3);
         }
         break;
     case GET_MEDIACHANGE:

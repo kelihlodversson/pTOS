@@ -354,6 +354,7 @@ struct IDENTIFY {
 };
 
 #define LBA_SUPPORTED   0x0200  /* in 'capabilities' field of IDENTIFY struct */
+#define ATA_REMOVABLE_MEDIA 0x0080  /* in 'general_config' */
 
 
 /* timing stuff */
@@ -1649,6 +1650,7 @@ LONG ide_ioctl(WORD dev,UWORD ctrl,void *arg)
 {
     LONG ret = ERR;
     ULONG *info = arg;
+    DISK_INQUIRY *inquiry = arg;
     int i;
 
     switch(ctrl) {
@@ -1683,7 +1685,8 @@ LONG ide_ioctl(WORD dev,UWORD ctrl,void *arg)
             for (i = 38; i >= 0 && identify.model_number[i] == ' '; i--)
                 identify.model_number[i] = 0;
 
-            strcpy(arg,identify.model_number);
+            strcpy(inquiry->name,identify.model_number);
+            inquiry->removable = (identify.general_config & ATA_REMOVABLE_MEDIA) != 0;
             ret = E_OK;
         }
         break;

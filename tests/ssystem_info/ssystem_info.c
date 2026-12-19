@@ -14,6 +14,10 @@
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include <string.h>
+#include "../../include/drive_abi.h"
+#ifdef TEST_WITH_VOLUMEFS
+#include "../../include/volumefs.h"
+#endif
 
 #define SS_INQUIRE       (-1)
 #define SS_OSNAME        0
@@ -30,6 +34,7 @@
 #define EACCDN          (-36L)
 #define ERANGE          (-64L)
 #define EIMBA           (-40L)
+#define EDRIVE          (-46L)
 
 #define CONTERM_ADDR    0x484L
 
@@ -145,6 +150,18 @@ void test_ssystem_info(void)
     ptest_assert_msg(Ssystem(SS_INQUIRE, SS_INQUIRE, 0L) == 0, "S_INQUIRE does not know itself");
     ptest_assert_msg(Ssystem(SS_INQUIRE, 0x7001, 0L) == EINVFN, "S_INQUIRE claims a mode that does not exist");
     ptest_assert_msg(Ssystem(0x7001, 0L, 0L) == EINVFN, "a mode that does not exist is not refused");
+    ptest_assert_msg(Ssystem(SS_INQUIRE, -10L, 0L) == EINVFN &&
+                     Ssystem(-10, 0L, 0L) == EINVFN, "the retired mode -10 remains unsupported");
+    ptest_assert_msg(Ssystem(SS_INQUIRE, S_DRIVE_REMOVABLE, 0L) == 0,
+                     "drive classification is discoverable");
+    ptest_assert_msg(Ssystem(S_DRIVE_REMOVABLE, -1L, 0L) == EDRIVE &&
+                     Ssystem(S_DRIVE_REMOVABLE, 26L, 0L) == EDRIVE &&
+                     Ssystem(S_DRIVE_REMOVABLE, 65538L, 0L) == EDRIVE,
+                     "drive classification rejects out-of-range numbers before narrowing");
+#ifdef TEST_WITH_VOLUMEFS
+    ptest_assert_msg(Ssystem(S_DRIVE_REMOVABLE, VOLUMEFS_DRIVE, 0L) == 0,
+                     "V: is a fixed volume");
+#endif
 
     /* Toggle the modifier state flag and restore the global byte. */
     rc = Ssystem(SS_GETBVAL, CONTERM_ADDR, 0L);

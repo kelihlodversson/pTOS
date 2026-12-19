@@ -11,8 +11,7 @@
  * Supexec() (the usual way real TOS programs would do this) isn't
  * supported.
  *
- * S_CONSOLE_DIM is the one mode here that isn't part of that MiNT
- * protocol -- see its own comment in ssystem.h and issue #235.
+ * The pTOS extension modes are documented alongside their selectors.
  *
  * The *VAL modes never touch raw memory: the "address" argument is the
  * documented TOS address of the variable, looked up in one of three
@@ -28,6 +27,7 @@
 #include "config.h"
 #include "portab.h"
 #include "ssystem.h"
+#include "drive_abi.h"
 #include "gemerror.h"
 #include "tosvars.h"
 #include "cookie.h"
@@ -43,6 +43,7 @@
 #endif
 #include "string.h"
 #include "has.h"           /* has_alt_ram */
+#include "xfs_namespace.h"
 #if CONF_WITH_VOLUMEFS
 #include "pty_abi.h"
 #include "../fs/pty_xfs.h"
@@ -713,6 +714,7 @@ static BOOL ssystem_has_mode(WORD mode)
     case S_CONSOLE_DIM:
     case S_DESKINFO:
     case S_DESKSET:
+    case S_DRIVE_REMOVABLE:
 #if CONF_WITH_MMU_PROBE
     case S_MMUPROBE:
 #endif
@@ -861,6 +863,9 @@ LONG xssystem(WORD mode, long arg1, long arg2)
 
     case S_DESKSET:
         return ssystem_deskset(arg1, arg2);
+
+    case S_DRIVE_REMOVABLE:
+        return arg1 >= 0 && arg1 < BLKDEVNUM ? xfs_drive_removable((WORD)arg1) : EDRIVE;
 
     default:
         return EINVFN;

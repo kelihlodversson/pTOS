@@ -34,6 +34,7 @@
  * standard data transfer lengths
  */
 #define INQUIRY_LENGTH  36
+#define INQUIRY_RMB     0x80    /* removable-medium bit in byte 1 */
 #define REQSENSE_LENGTH 18
 #define READCAP_LENGTH  8
 

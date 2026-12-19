@@ -225,7 +225,7 @@ LONG virtio_blk_ioctl(UWORD drv, UWORD ctrl, void *arg)
     switch (ctrl)
     {
     case GET_DISKNAME:
-        strlcpy((char *)arg, "Virtio-Blk", 40);
+        strcpy(((DISK_INQUIRY *)arg)->name, "Virtio-Blk");
         return 0;
     case GET_DISKINFO:
     {
