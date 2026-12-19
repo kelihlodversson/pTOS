@@ -35,9 +35,9 @@ int main(int argc, char **argv)
             return fail("incorrect long argument\r\n");
     if (!lang || !*lang)
         return fail("missing inherited LANG\r\n");
-    if (!path || strcasecmp(path,"C:\\"))
+    if (!path || strcasecmp(path,"U:\\"))
         return fail("incorrect inherited PATH\r\n");
-    if (Dgetdrv() != 2 || Dgetpath(cwd,0) < 0 ||
+    if (Dgetdrv() != 'U' - 'A' || Dgetpath(cwd,0) < 0 ||
         strcasecmp(cwd + (cwd[0] == '\\'),"tests"))
         return fail("incorrect inherited CWD\r\n");
     if (Fseek(0,1,1) != 0 || Fwrite(1,sizeof(PASS)-1,PASS) != sizeof(PASS)-1)

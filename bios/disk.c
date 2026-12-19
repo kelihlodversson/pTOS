@@ -28,6 +28,7 @@
 #include "processor.h"
 #include "natfeat.h"
 #include "tosvars.h"
+#include "rootfs.h"
 #include "machine.h"
 #include "ide.h"
 #include "acsi.h"
@@ -45,6 +46,53 @@
 #define REMOVABLE_PARTITIONS    1   /* minimum # partitions for removable unit */
 
 extern LONG drvrem;                 /* bitmap of removable media drives */
+
+#if defined(TARGET_PC_X86_64_EFI) && XFS_BIO_PARTITION_SLOTS
+#define TRACK_EFI_BOOT_PARTITION 1
+static WORD efi_boot_device;
+static BOOL scan_efi_boot;
+
+static BOOL efi_boot_matches(ULONG start, ULONG size, const UBYTE *signature, UBYTE signature_type)
+{
+    unsigned length = signature_type == 1 ? 4 : 16;
+
+    return scan_efi_boot && efi_boot_partition.signature_type == signature_type &&
+           efi_boot_partition.start == start && efi_boot_partition.size == size &&
+           !memcmp(signature,efi_boot_partition.signature,length);
+}
+
+static void record_efi_boot(int device)
+{
+    if (efi_boot_device != EDRIVE)
+        efi_boot_device = EEXIST;
+    else
+        efi_boot_device = device < 0 ? ENSMEM : device;
+}
+
+static void register_efi_boot(UWORD unit, ULONG start, ULONG size, const UBYTE *signature,
+                              UBYTE signature_type)
+{
+    LONG no_letters = 0;
+    char fat_id[] = "\0D\x0e"; /* The FAT driver also detects FAT32 from the BPB. */
+
+    if (efi_boot_matches(start,size,signature,signature_type))
+        record_efi_boot(add_partition(unit,&no_letters,fat_id,start,size,
+                                     signature_type == 2 ? signature : NULL));
+}
+#else
+#define TRACK_EFI_BOOT_PARTITION 0
+#endif
+
+WORD boot_firmware_device(void)
+{
+#if TRACK_EFI_BOOT_PARTITION
+    if (efi_boot_partition.present && efi_boot_device == EDRIVE)
+        return EUNDEV;
+    return efi_boot_device;
+#else
+    return EDRIVE;
+#endif
+}
 
 #if BYTE_ORDER == BIG_ENDIAN
 #   define BOOTSIG_MAGIC 0x55aa
@@ -302,7 +350,7 @@ static void disk_init_one(UWORD unit,LONG *devices_available)
             if (devs & bitmask)
                 n++;    /* count allocated devices */
         for ( ; n < REMOVABLE_PARTITIONS; n++)
-            add_partition(unit,devices_available,"BGM",0L,0L);
+            add_partition(unit,devices_available,"BGM",0L,0L,NULL);
     }
 
 /* we're doing this here to avoid rescanning the ACSI bus to look for an RTC */
@@ -362,6 +410,11 @@ void disk_init_all(void)
     LONG bitmask;
     BLKDEV *b;
 
+#if TRACK_EFI_BOOT_PARTITION
+    efi_boot_device = EDRIVE;
+    scan_efi_boot = TRUE;
+#endif
+
 #if CONF_WITH_ULTRASATAN_CLOCK
     has_ultrasatan_clock = 0;
     ultrasatan_id = 0;
@@ -374,6 +427,8 @@ void disk_init_all(void)
     for (i = 2, bitmask = 0x04L; i < BLKDEVNUM; i++, bitmask <<= 1)
         devices_available |= bitmask;
 
+    devices_available &= ~(1UL << ROOTFS_DRIVE);
+
 #if CONF_WITH_VOLUMEFS
     /* V: is already assigned to the volume directory. */
     devices_available &= ~(1UL << VOLUMEFS_DRIVE);
@@ -383,13 +438,16 @@ void disk_init_all(void)
     for(i = 0; majors[i] >= 0; i++) {
         UWORD unit = NUMFLOPPIES + majors[i];
         disk_init_one(unit,&devices_available);
-#if !(CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO)
+#if !XFS_BIO_PARTITION_SLOTS
         if (!devices_available) {
             KDEBUG(("disk_init_all(): maximum number of partitions reached!\n"));
             break;
         }
 #endif
     }
+#if TRACK_EFI_BOOT_PARTITION
+    scan_efi_boot = FALSE;
+#endif
 
     /* save bitmaps of drives associated with each physical unit.
      * these maps are not changed after booting.
@@ -509,7 +567,7 @@ void disk_rescan(UWORD unit)
 
 #if CONF_WITH_XFS_BIO
     xfs_bio_disk_lost(unit);
-#if CONF_WITH_VOLUMEFS
+#if XFS_BIO_PARTITION_SLOTS
     xfs_bio_forget_partitions(unit);
 #endif
 #endif
@@ -770,6 +828,9 @@ static WORD process_gpt(UWORD unit, LONG *devices_available)
 
     for (i=0; i<n; i++)
     {
+        const GPT_ENTRY *entry = &physsect.gpt_entries[i%4];
+        ULONG size;
+        int device;
         if (i%4 == 0)
         {
             /* load next sector */
@@ -778,31 +839,45 @@ static WORD process_gpt(UWORD unit, LONG *devices_available)
             next_lba++;
         }
 
+        if (LBA64_OVERFLOW(entry->first_lba) || LBA64_OVERFLOW(entry->last_lba))
+            continue;
+        LBA64_TO_32(first_lba, entry->first_lba);
+        LBA64_TO_32(last_lba, entry->last_lba);
+        if (!first_lba || last_lba < first_lba)
+            continue;
+        size = last_lba - first_lba + 1;
+#if TRACK_EFI_BOOT_PARTITION
+        {
+            static const UBYTE esp_type[16] = {0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,
+                                                0xba,0x4b,0x00,0xa0,0xc9,0x3e,0xc9,0x3b};
+            if (!memcmp(entry->parttype_guid,esp_type,sizeof(esp_type))) {
+                register_efi_boot(unit,first_lba,size,entry->part_guid,2);
+                continue;
+            }
+        }
+#endif
         /* check if partition type is supported */
-        if (map_gpt_to_atari(&physsect.gpt_entries[i%4], pid))
+        if (map_gpt_to_atari(entry, pid))
         {
             /* skip 'EFI hidden' partitions */
-            if (le2cpu32(physsect.gpt_entries[i%4].attribute_flags.lba_low) & GPT_ATTR_EFI_HIDDEN)
+            if (le2cpu32(entry->attribute_flags.lba_low) & GPT_ATTR_EFI_HIDDEN)
                 continue;
-
-            if (LBA64_OVERFLOW(physsect.gpt_entries[i%4].first_lba) ||
-                LBA64_OVERFLOW(physsect.gpt_entries[i%4].last_lba))
-                continue;
-
-            LBA64_TO_32(first_lba, physsect.gpt_entries[i%4].first_lba);
-            LBA64_TO_32(last_lba, physsect.gpt_entries[i%4].last_lba);
 
             KDEBUG(("Supported GPT partition at entry %lu: start=%lu, end=%lu, type=$%02x%02x%02x\n",
                     i, first_lba, last_lba, pid[0], pid[1], pid[2]));
 
-            if (add_partition(unit,devices_available,pid,first_lba,last_lba-first_lba+1))
+            device = add_partition(unit,devices_available,pid,first_lba,size,entry->part_guid);
+            if (device < 0)
                 return -1;
+#if TRACK_EFI_BOOT_PARTITION
+            if (efi_boot_matches(first_lba,size,entry->part_guid,2))
+                record_efi_boot(device);
+#endif
         }
         else
         {
             /* avoid complaining about empty entries */
-            if (physsect.gpt_entries[i%4].first_lba.lba_low != 0)
-                KDEBUG(("Unsupported GPT partition at entry %lu\n", i));
+            KDEBUG(("Unsupported GPT partition at entry %lu\n", i));
         }
     }
     return 1;
@@ -826,6 +901,11 @@ static WORD process_dos_mbr(UWORD unit, LONG *devices_available)
                                 /*  to traverse the list of linked extended partitions */
     ULONG next_extended;        /* start sector of next extended boot record */
     int i;
+#if TRACK_EFI_BOOT_PARTITION
+    UBYTE mbr_signature[4];
+
+    memcpy(mbr_signature,mbr->filler + 440,sizeof(mbr_signature));
+#endif
 
 #if CONF_WITH_GPT_SUPPORT
     /* check for protective MBR found in disks with GUID partition table */
@@ -841,6 +921,7 @@ static WORD process_dos_mbr(UWORD unit, LONG *devices_available)
 
         for (i = 0; i < 4; i++) {
             ULONG start, size;
+            int device;
             UBYTE type = mbr->entry[i].type;
             char pid[3];
 
@@ -865,6 +946,12 @@ static WORD process_dos_mbr(UWORD unit, LONG *devices_available)
                     start, size, type));
 
             switch(type) {
+#if TRACK_EFI_BOOT_PARTITION
+            case 0xef:
+                if (!extended_offs)
+                    register_efi_boot(unit,start,size,mbr_signature,1);
+                break;
+#endif
             case 0x05:
             case 0x0f:
                 if (next_extended != 0) {
@@ -885,8 +972,13 @@ static WORD process_dos_mbr(UWORD unit, LONG *devices_available)
             case 0x04:
             case 0x06:
             case 0x0e:
-                if (add_partition(unit,devices_available,pid,start+extended_offs,size) < 0)
+                device = add_partition(unit,devices_available,pid,start+extended_offs,size,NULL);
+                if (device < 0)
                     return -1;
+#if TRACK_EFI_BOOT_PARTITION
+                if (type != 0x83 && efi_boot_matches(start+extended_offs,size,mbr_signature,1))
+                    record_efi_boot(device);
+#endif
                 KINFO((" $%02x", type));
                 break;
             default:
@@ -951,7 +1043,7 @@ static int atari_partition(UWORD unit,LONG *devices_available)
     if (mbr->bootsig == BOOTSIG_MAGIC) {
         ULONG size = check_for_no_partitions(sect);
         if (size) {
-            if (add_partition(unit,devices_available,"BGM",0UL,size) < 0)
+            if (add_partition(unit,devices_available,"BGM",0UL,size,NULL) < 0)
                 return -1;
             KINFO((" fake BGM\n"));
             return 1;
@@ -1010,7 +1102,7 @@ static int atari_partition(UWORD unit,LONG *devices_available)
             /* ignore partition ids that are not on the white-list */
             if (!OK_id(pi->id))
                 continue;
-            if (add_partition(unit,devices_available,pi->id,be2cpu32(pi->st),be2cpu32(pi->siz)) < 0)
+            if (add_partition(unit,devices_available,pi->id,be2cpu32(pi->st),be2cpu32(pi->siz),NULL) < 0)
                 break;  /* max number of partitions reached */
 
             KINFO((" %c%c%c", pi->id[0], pi->id[1], pi->id[2]));
@@ -1035,7 +1127,7 @@ static int atari_partition(UWORD unit,LONG *devices_available)
             }
 
             if (add_partition(unit,devices_available,xrs->part[0].id,
-                              partsect+be2cpu32(xrs->part[0].st),be2cpu32(xrs->part[0].siz)) < 0)
+                              partsect+be2cpu32(xrs->part[0].st),be2cpu32(xrs->part[0].siz),NULL) < 0)
                 break;  /* max number of partitions reached */
 
             KINFO((" %c%c%c", xrs->part[0].id[0], xrs->part[0].id[1], xrs->part[0].id[2]));
@@ -1063,7 +1155,7 @@ static int atari_partition(UWORD unit,LONG *devices_available)
                 if (!((pi->flg & 1) && OK_id(pi->id)))
                     continue;
                 part_fmt = 2;
-                if (add_partition(unit,devices_available,pi->id,be2cpu32(pi->st),be2cpu32(pi->siz)) < 0)
+                if (add_partition(unit,devices_available,pi->id,be2cpu32(pi->st),be2cpu32(pi->siz),NULL) < 0)
                     break;  /* max number of partitions reached */
                 KINFO((" %c%c%c", pi->id[0], pi->id[1], pi->id[2]));
             }

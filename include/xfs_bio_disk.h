@@ -6,8 +6,9 @@
 /* Private BIO device numbers above Z: refer to partitions without letters.
  * The disk scan runs before the heap is available. Reserve enough boot
  * slots for a standard 128-entry GPT even when the letters are already used.
+ * EFI boot also uses these numbers when the volume directory is disabled.
  */
-#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#if CONF_WITH_XFS_BIO && (CONF_WITH_VOLUMEFS || defined(TARGET_PC_X86_64_EFI))
 #define XFS_BIO_PARTITION_SLOTS 128
 #else
 #define XFS_BIO_PARTITION_SLOTS 0
@@ -18,6 +19,9 @@ typedef struct {
     UWORD unit;
     ULONG start, sectors, sector_size;
     char id[4];
+#if CONF_WITH_GPT_SUPPORT
+    UBYTE guid[16];
+#endif
     BOOL removable;
 } XFS_BIO_VOLUME;
 
@@ -32,6 +36,9 @@ LONG xfs_bio_transfer(const XFS_BIO_VOLUME *volume, BOOL write, ULONG physical,
                       UWORD sectors, void *data);
 LONG xfs_bio_media(WORD drive);
 LONG xfs_bio_check_media(WORD drive);
+#if CONF_WITH_GPT_SUPPORT
+BOOL xfs_bio_mounted_guid_matches(WORD drive, const UBYTE guid[16]);
+#endif
 BOOL xfs_bio_media_invalidated(WORD drive);
 void xfs_bio_accept_media(WORD drive);
 void xfs_bio_disk_lost(UWORD unit);

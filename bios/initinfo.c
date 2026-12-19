@@ -31,6 +31,8 @@
 #include "blkdev.h"     /* for BLKDEVNUM */
 #include "font.h"
 #include "tosvars.h"
+#include "rootfs.h"
+#include "volumefs.h"
 #include "machine.h"
 #include "processor.h"
 #include "xbiosbind.h"
@@ -213,19 +215,24 @@ static void cprint_asctime(void)
 }
 
 /*
- * display the available devices, with the 'dev' device highlighted
+ * Display the selectable system volumes, with the override highlighted.
  */
+static BOOL root_choice(int drive)
+{
+    return drive >= 0 && drive < BLKDEVNUM && drive != ROOTFS_DRIVE &&
+           drive != VOLUMEFS_DRIVE && blkdev_avail(drive);
+}
+
 static void cprint_devices(WORD dev)
 {
     int i;
-    LONG mask;
 
     cprintf("\033k\033j");  /* restore, then resave, current cursor posn */
 
     pair_start(_("GEMDOS drives"));
 
-    for (i = 0, mask = 1L; i < BLKDEVNUM; i++, mask <<= 1) {
-        if (drvbits & mask) {
+    for (i = 0; i < BLKDEVNUM; i++) {
+        if (root_choice(i)) {
             if (i == dev)
                 cprintf("\033p");
             cprintf("%c",'A'+i);
@@ -260,7 +267,7 @@ static void cprintf_bytesize(ULONG bytes)
 /*
  * initinfo - Show initial configuration at startup
  *
- * returns the selected boot device
+ * Returns a system root override, or -1 to use the boot configuration.
  */
 WORD initinfo(ULONG *pshiftbits)
 {
@@ -281,7 +288,7 @@ WORD initinfo(ULONG *pshiftbits)
     int actual_initinfo_height;
 #endif
     int i;
-    WORD olddev, dev = bootdev;
+    WORD olddev, dev = -1;
 #if !defined(MACHINE_PC_X86_64) && !CONF_WITH_PROCESS_ASPACES
     long stramsize = (long)phystop;
 #endif
@@ -399,7 +406,7 @@ WORD initinfo(ULONG *pshiftbits)
     if (hdd_available) {
         display_message(_("Hold <Alternate> to skip HDD boot"));
     }
-    display_message(_("Press key 'X' to boot from X:"));
+    display_message(_("Press key 'X' to use X: as root"));
 #if CONF_WITH_CLI
     display_message(_("Press <Esc> to run an early console"));
 #endif
@@ -422,7 +429,7 @@ WORD initinfo(ULONG *pshiftbits)
     /*
      * pause for a short while, or longer if:
      *  . a Shift key is held down, or
-     *  . the user selects an alternate boot drive
+     *  . the user selects an alternate system root
      *
      * if the user reboots using Ctrl+Alt+Shift+Delete,
      * and keeps the keys pressed for too long, we might see a
@@ -474,16 +481,17 @@ WORD initinfo(ULONG *pshiftbits)
 #endif
             {
                 c -= 'A';
-                if ((c >= 0) && (c < BLKDEVNUM))
-                    if (blkdev_avail(c))
-                        dev = c;
+                if (c == ROOTFS_DRIVE || c == VOLUMEFS_DRIVE)
+                    continue;
+                if (root_choice(c))
+                    dev = c;
             }
 #endif
         }
         if (dev == olddev)
             break;
         /*
-         * user has changed boot device, so we display it and go round again
+         * The user has changed the root override. Highlight it before exiting.
          */
         cprint_devices(dev);
     }
@@ -512,7 +520,7 @@ WORD initinfo(ULONG *pshiftbits)
     /* we already displayed a startup message */
 
     *pshiftbits = kbshift(-1);
-    return bootdev;
+    return -1;
 }
 
 

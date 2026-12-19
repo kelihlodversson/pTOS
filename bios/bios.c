@@ -23,6 +23,7 @@
 #include "biosext.h"
 #include "bios.h"
 #include "shells.h"
+#include "rootfs.h"
 #include "../bdos/bdosstub.h"
 #if CONF_WITH_PEXECVE
 #include "../lib/ldso/startup.h"
@@ -44,7 +45,6 @@
 #include "ksched.h"
 #if CONF_WITH_PT_LOGIN
 #include "../bdos/kproc.h"
-#include "../fs/ext2_xfs.h"
 #include "../fs/xfs.h"
 #include "shutdown.h"
 #endif
@@ -124,7 +124,7 @@ extern void x86_64_memtest_run(void);
 #define ENABLE_RESET_RESIDENT 0 /* enable to run "reset-resident" code (see below) */
 
 #define ENV_SIZE    24          /* sufficient for PATH=^X:\^LANG=xx^^ (^=nul byte) */
-#define DEF_PATH    "A:\\"      /* default value for path */
+#define DEF_PATH    "U:\\"      /* default value for path */
 
 static char default_env[ENV_SIZE];  /* default environment area */
 #if CONF_WITH_PEXECVE
@@ -330,7 +330,7 @@ extern PFVOID vbl_list[8]; /* Default array for vblqueue */
 #if CONF_WITH_CLI || (CONF_WITH_CUIS && CONF_EXTERNAL_DESK)
 /*
  * The shell of an image without the AES is a program, loaded from the root
- * directory of the boot drive like any other: EmuCON (cli/Makefile), or the
+ * directory of the system drive like any other: EmuCON (cli/Makefile), or the
  * first of the others that shells.h lists that is there.  It is no part of
  * this image.  It returns here when the user leaves it.
  */
@@ -348,14 +348,13 @@ static LONG try_shell(const char *path, void *env)
 #if CONF_WITH_CLI
 static void start_external_cli(char *env)
 {
-    char path[SHELL_PATH_SIZE], drives[12];
+    char path[SHELL_PATH_SIZE];
     const char *const *n;
     LONG rc = shell_start(shell_names_cli, try_shell, env, path);
 
     if (rc == EFILNF || rc == EPTHNF)
     {
-        shell_drives(drives);
-        kcprintf("EmuCON: no shell found in the root directory of %s. Tried:\n", drives);
+        kcprintf("EmuCON: no shell found in U:\\. Tried:\n");
         for (n = shell_names_cli; *n; n++)
             kcprintf("  %s\n", *n);
     }
@@ -847,7 +846,6 @@ static void init_default_environment(void)
     strcpy(p,PATH_ENV);
     p += sizeof(PATH_ENV);              /* point to first byte of path string */
     strcpy(p,DEF_PATH);
-    *p += bootdev;                      /* fix up drive letter */
 #if CONF_WITH_PEXECVE
     strcpy(boot_path, PATH_ENV);
     strcpy(boot_path + sizeof(PATH_ENV) - 1, p);
@@ -1038,10 +1036,10 @@ static void autoexec(void)
     if (bootflags & BOOTFLAG_SKIP_AUTO_ACC)
         return;
 
-    if(!blkdev_avail(bootdev))          /* check, if bootdev available */
+    if (!xfs_system_root_present())
         return;
 
-    directory_visit_files("\\AUTO", run_auto_program);
+    directory_visit_files("U:\\AUTO", run_auto_program);
 }
 
 #if CONF_WITH_SHUTDOWN
@@ -1112,6 +1110,9 @@ void biosmain(void)
 {
     BOOL show_initinfo;         /* TRUE if welcome screen must be displayed */
     ULONG shiftbits;
+    WORD root_override = -1;
+    WORD firmware_boot;
+    LONG root_status;
 
     bios_init();                /* Initialize the BIOS */
 
@@ -1124,15 +1125,15 @@ void biosmain(void)
     /* Boot the administrator's system disk on both cold and warm starts. */
     bootdev = default_bootdev = DEFAULT_BOOTDEV;
 #else
-    /*
-     * if it's not the first boot, we use the existing bootdev.
-     * this allows a boot device that was selected via the welcome
-     * screen to persist across warm boots.
-     */
     default_bootdev = blkdev_avail(DEFAULT_BOOTDEV) ? DEFAULT_BOOTDEV : FLOPPY_BOOTDEV;
     if (FIRST_BOOT)
         bootdev = default_bootdev;
 #endif
+    firmware_boot = boot_firmware_device();
+    if (firmware_boot >= 0 && firmware_boot < BLKDEVNUM)
+        bootdev = firmware_boot;
+    if (firmware_boot < 0 && firmware_boot != EDRIVE)
+        kcprintf("BOOT: cannot identify the firmware partition (%d)\n",firmware_boot);
 
 #if CONF_WITH_ROM_DATA_TEST
     rom_data_test();
@@ -1147,14 +1148,18 @@ void biosmain(void)
 #endif
 
     if (show_initinfo)
-        bootdev = initinfo(&shiftbits); /* show the welcome screen */
+        root_override = initinfo(&shiftbits);
     else
         shiftbits = kbshift(-1);
 
     KDEBUG(("bootdev = %d\n", bootdev));
 
-    if (shiftbits & MODE_ALT)
+    if (shiftbits & MODE_ALT) {
         bootflags |= BOOTFLAG_SKIP_HDD_BOOT;
+#if !CONF_WITH_PT_LOGIN
+        root_override = FLOPPY_BOOTDEV;
+#endif
+    }
 
     if (shiftbits & MODE_CTRL)
         bootflags |= BOOTFLAG_SKIP_AUTO_ACC;
@@ -1166,20 +1171,42 @@ void biosmain(void)
     blkdev_boot();
 #endif
 
-    Dsetdrv(bootdev);           /* Set boot drive */
-    init_default_environment(); /* Build default environment string */
+#if CONF_WITH_BINFMT
+    {
+        WORD boot_volume = firmware_boot == EDRIVE ? bootdev : firmware_boot;
+
+#if CONF_WITH_PT_LOGIN
+        mint_fat_protect_boot_volume(boot_volume);
+#endif
+        binfmt_boot_init(boot_volume,firmware_boot != EDRIVE || CONF_WITH_PT_LOGIN);
+    }
+    mint_fat_configure(binfmt_fs_defaults(FALSE));
+#if CONF_WITH_RAMFS
+    ram_xfs_configure(binfmt_fs_defaults(TRUE));
+#endif
+    root_status = binfmt_bind_system_root(root_override,CONF_WITH_PT_LOGIN);
+#else
+    if (root_override >= 0)
+        root_status = xfs_bind_root_alias(root_override,FALSE);
+    else if (firmware_boot < 0 && firmware_boot != EDRIVE)
+        root_status = firmware_boot;
+    else if (firmware_boot >= BLKDEVNUM &&
+             (bootdev < 0 || bootdev >= BLKDEVNUM || !blkdev_avail(bootdev)))
+        root_status = xfs_bind_system_root(firmware_boot,FALSE,NULL);
+    else
+        root_status = xfs_bind_root_alias(bootdev,FALSE);
+#endif
+    if (root_status < 0) {
+        kcprintf("System root: cannot mount U: (%ld)\n",(long)root_status);
+        goto halt_system;
+    }
+    Dsetdrv(ROOTFS_DRIVE);
+    init_default_environment();
 #if CONF_WITH_PT_LOGIN
     {
-        char root[] = "A:\\";
         GEMDOS_STAT64 info;
-        LONG result;
+        LONG result = xfs_do_stat64("U:\\",FALSE,&info);
 
-        if (!ext2_partition(bootdev)) {
-            kcprintf("pt/login: the system drive must be ext2\n");
-            goto halt_system;
-        }
-        root[0] += bootdev;
-        result = xfs_do_stat64(root,FALSE,&info);
         if (result < 0) {
             kcprintf("pt/login: cannot mount the ext2 system drive (%ld)\n", (long)result);
             goto halt_system;
@@ -1189,13 +1216,6 @@ void biosmain(void)
             goto halt_system;
         }
     }
-#endif
-#if CONF_WITH_BINFMT
-    binfmt_boot_init();         /* before early CLI, AUTO or any user program */
-    mint_fat_configure(binfmt_fs_defaults(FALSE));
-#if CONF_WITH_RAMFS
-    ram_xfs_configure(binfmt_fs_defaults(TRUE));
-#endif
 #endif
 
 
@@ -1213,13 +1233,8 @@ void biosmain(void)
 
 #if CONF_WITH_PT_LOGIN
     {
-        char path[] = "A:\\LOGIN.APP";
-        LONG result = EDRIVE;
+        LONG result = boot_exec_vectors(PE_LOADGO, "U:\\LOGIN.APP", 0, TRUE);
 
-        if (bootdev >= 0 && bootdev < 26) {
-            path[0] += bootdev;
-            result = boot_exec_vectors(PE_LOADGO, path, 0, TRUE);
-        }
         kcprintf("pt/login: session ended (%ld)\n", (long)result);
     }
     goto halt_system;
@@ -1241,7 +1256,7 @@ void biosmain(void)
          * Pexec a program called COMMAND.PRG
          * like Atari TOS, it inherits an empty environment
          */
-        boot_exec(PE_LOADGO, "COMMAND.PRG", 0);
+        boot_exec(PE_LOADGO, "U:\\COMMAND.PRG", 0);
     }
 #if CONF_EXTERNAL_DESK || CONF_WITH_CLI
     else {
@@ -1257,8 +1272,8 @@ void biosmain(void)
     }
 #endif
 
-#if CONF_WITH_PT_LOGIN
 halt_system:
+#if CONF_WITH_PT_LOGIN
     xshutdown(SHUT_POWER);
 #endif
 #if CONF_WITH_SHUTDOWN

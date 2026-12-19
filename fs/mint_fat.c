@@ -33,6 +33,14 @@
  * 6f27d043a6940e0cc5d830a74856bb51c2c373f1. */
 #include "mint_fat_port.h"
 static PTOS_FS_DEFAULTS fat_defaults;
+#if CONF_WITH_PT_LOGIN
+static WORD fat_boot_volume = -1;
+
+void mint_fat_protect_boot_volume(WORD drive)
+{
+    fat_boot_volume = drive;
+}
+#endif
 
 /*
  * internal version
@@ -4136,6 +4144,13 @@ fatfs_getxattr (fcookie *fc, XATTR *xattr)
     {
         xattr->mode = S_IFLNK | 0777;
     }
+#if CONF_WITH_PT_LOGIN
+    /* Permissions follow the volume through C:/, V:/ and other aliases. */
+    if (c->dev == fat_boot_volume) {
+        xattr->uid = 0;
+        xattr->mode &= ~(S_IWGRP | S_IWOTH);
+    }
+#endif
 
     xattr->mtime    = le2cpu16 (c->info.time);
     xattr->mdate    = le2cpu16 (c->info.date);
@@ -5151,6 +5166,7 @@ void mint_fat_retire(WORD drv)
     root->retired = TRUE;
     root->links++;
     rel_cookie(root);
+    xfs_invalidate_fat_drive(drv);
 }
 
 static long _cdecl

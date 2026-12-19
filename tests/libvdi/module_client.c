@@ -14,13 +14,12 @@ int main(void)
     short round, device;
     void *main_image, *loader, *first, *second, *entry, *caps;
     short (*device_id)(void);
-    char path[] = "A:" DL_LIBDIR
+    const char path[] = "U:" DL_LIBDIR
 #ifdef __FASTCALL__
         "VDIF\\probe.so";
 #else
         "VDI\\probe.so";
 #endif
-    long drive;
     main_image = dlopen(0, RTLD_NOW);
     VDI_CHECK(main_image && dlsym(main_image, "vdi"));
     loader = dlopen("ld.so", RTLD_NOW);
@@ -31,9 +30,6 @@ int main(void)
     VDI_CHECK(!dlsym(loader, "ptos_vdi_driver") && !dlsym(loader, "dl_runtime"));
     VDI_CHECK(!dlopen("absent.so", RTLD_NOW) && !dlopen("ld.so", 0));
     VDI_CHECK(!dlclose(loader) && !dlclose(main_image));
-    drive = Ssystem(11, 0x446, 0);
-    VDI_CHECK(drive >= 0 && drive < 26);
-    path[0] += drive;
     first = dlopen(path, RTLD_NOW);
     second = dlopen(path, RTLD_NOW);
     VDI_CHECK(first && second == first && !dlclose(first));

@@ -1,6 +1,7 @@
 /* Hosted namespace fixtures inject a FILESYS and have no disk service. */
 #include "emutos.h"
 #include "devfs.h"
+#include "gemerror.h"
 #include "kproc.h"
 #include "ptos_xfs_bio.h"
 #include "xfs_bio_disk.h"
@@ -19,6 +20,21 @@ BOOL devfs_is_legacy_character(const struct fcookie *cookie)
     (void)cookie;
     return FALSE;
 }
+
+__attribute__((weak)) LONG xfs_bio_check_media(WORD drive)
+{
+    (void)drive;
+    return EUNDEV;
+}
+
+#if CONF_WITH_GPT_SUPPORT
+__attribute__((weak)) BOOL xfs_bio_mounted_guid_matches(WORD drive, const UBYTE guid[16])
+{
+    (void)drive;
+    (void)guid;
+    return FALSE;
+}
+#endif
 
 #if XFS_BIO_PARTITION_SLOTS
 ULONG xfs_host_partition_generations[3];

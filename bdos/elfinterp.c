@@ -7,7 +7,6 @@
 #include "fs.h"
 #include "gemerror.h"
 #include "kheap.h"
-#include "tosvars.h"
 #include "bdosstub.h"
 #include "kproc.h"
 #include "fileback.h"
@@ -119,12 +118,8 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
     rc = plan_read(&main_source, DL_IMAGE_EXECUTABLE, &main_plan);
     if (rc)
         goto done;
-    /* ELF absolute paths are rooted on the boot filesystem. Translate
+    /* ELF absolute paths are rooted on the system filesystem. Translate
      * separators for GEMDOS explicitly; never inherit a caller's drive/CWD. */
-    if (bootdev < 0 || bootdev >= 26) {
-        rc = EPLFMT;
-        goto done;
-    }
     rc = fileback_read_image(main_source.backing, main_plan.interp_offset,
                              interp, main_plan.interp_size);
     if (rc)
@@ -140,7 +135,7 @@ LONG elf_interp_load(PGM_FILE h, PD *pd, const char *filename,
             goto done;
         }
     }
-    pathname[0] = 'A' + bootdev;
+    pathname[0] = 'U';
     pathname[1] = ':';
     for (i = 0; i < main_plan.interp_size; i++) {
         UBYTE c = interp[i];

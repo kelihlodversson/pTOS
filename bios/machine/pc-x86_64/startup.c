@@ -19,6 +19,7 @@
 #include "config.h"
 #include "portab.h"
 #include "efi.h"
+#include "rootfs.h"
 #include "earlycon.h"
 #include "io.h"
 #include "pgtable.h"
@@ -52,6 +53,7 @@ static UBYTE boot_stack[BOOT_STACK_BYTES] __attribute__((aligned(16)));
 static UBYTE saved_memory_map[X86_64_EFI_MAP_BYTES] __attribute__((aligned(8)));
 static UQUAD saved_map_size;
 static UQUAD saved_descriptor_size;
+EFI_BOOT_PARTITION efi_boot_partition;
 
 extern void x86_64_relocate_higher_half(UQUAD high_half_target, UQUAD cr3_value,
                                          void *new_stack_top) NORETURN;
@@ -70,6 +72,45 @@ static void copy_bytes(void *dst, const void *src, UQUAD n)
 
     for (i = 0; i < n; i++)
         d[i] = s[i];
+}
+
+static void capture_boot_partition(EFI_BOOT_SERVICES *bs, EFI_HANDLE device)
+{
+    EFI_GUID device_path_guid = {0x09576e91,0x6d3f,0x11d2,
+                                 {0x8e,0x39,0x00,0xa0,0xc9,0x69,0x72,0x3b}};
+    const UBYTE *path;
+    unsigned nodes;
+
+    if (!device || (bs->HandleProtocol(device,&device_path_guid,(void **)&path) & EFI_ERROR_BIT))
+        return;
+    for (nodes = 0; nodes < 64 && path[0] != 0x7f; nodes++) {
+        unsigned length = path[2] | (path[3] << 8);
+
+        if (length < 4 || length > 4096)
+            return;
+        /* UEFI Media Hard Drive device path node. Fields are byte-packed. */
+        if (path[0] == 4 && path[1] == 1 && length == 42) {
+            UQUAD start, size;
+            UBYTE signature_type = path[41];
+
+            efi_boot_partition.present = TRUE;
+            copy_bytes(&start,path + 8,8);
+            copy_bytes(&size,path + 16,8);
+            /* A PC-AT device path may omit its MBR signature. */
+            if (!signature_type && path[40] == 1)
+                signature_type = 1;
+            if (start <= UINT32_MAX && size && size <= UINT32_MAX &&
+                (signature_type == 1 || signature_type == 2)) {
+                efi_boot_partition.start = start;
+                efi_boot_partition.size = size;
+                efi_boot_partition.signature_type = signature_type;
+                if (path[41])
+                    copy_bytes(efi_boot_partition.signature,path + 24,16);
+            }
+            return;
+        }
+        path += length;
+    }
 }
 
 static NORETURN void hang(void)
@@ -127,6 +168,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     status = bs->HandleProtocol(ImageHandle, &loaded_image_guid, (void **)&loaded_image);
     if (status & EFI_ERROR_BIT)
         panic("HandleProtocol(LoadedImage) failed");
+    capture_boot_partition(bs,loaded_image->DeviceHandle);
 
     image_base = (UQUAD)(uintptr_t)loaded_image->ImageBase;
     image_size = loaded_image->ImageSize;

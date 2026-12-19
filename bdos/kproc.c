@@ -33,6 +33,7 @@
 #include "bdosstub.h"
 #include "biosext.h"
 #include "tosvars.h"
+#include "rootfs.h"
 #if CONF_WITH_X86_64_MEMTEST && CONF_WITH_USER_CALLBACKS
 #include "../bios/machine/pc-x86_64/pc_x86_64_memtest.h"
 #endif
@@ -4727,6 +4728,7 @@ static LONG set_elf_stack(KPROC *process, const char *filename,
     info.pagesz = USER_PAGE_SIZE;
     info.basepage = (ULONG)(uintptr_t)process->pd;
     info.bootdrive = bootdev;
+    info.rootdrive = ROOTFS_DRIVE;
     status = dl_start_stack(stack, capacity, USER_STACK_TOP, filename, fnsize + 1,
                             vectors, &info, launch, &rsp, &used);
     if (status != DL_OK) {

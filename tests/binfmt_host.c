@@ -259,9 +259,32 @@ static void filesystem_defaults(void)
     assert(!registry.fat.present && !registry.ramfs.present && reports == 4);
 }
 
+static void system_root_settings(void)
+{
+    static const UBYTE uuid[16] = {0x55,0x0e,0x84,0x00,0xe2,0x9b,0x41,0xd4,
+                                   0xa7,0x16,0x44,0x66,0x55,0x44,0x00,0x00};
+
+    parse("[filesystem]\nFSROOT = UUID:550E8400-E29B-41D4-A716-446655440000\nroot_fallback=boot\n");
+    assert(!reports && registry.root.specified && registry.root.fallback && !registry.root.invalid);
+    assert(!memcmp(registry.root.uuid,uuid,sizeof(uuid)));
+    parse("[filesystem]\nroot_fallback=none\nroot_fallback=boot\n");
+    assert(reports == 1 && registry.root.invalid);
+    parse("[filesystem]\nfsroot=uuid:00000000-0000-0000-0000-000000000000\n");
+    assert(reports == 1 && registry.root.invalid && !registry.root.specified);
+    parse("[filesystem]\nfsroot=uuid:550e8400_e29b-41d4-a716-446655440000\n");
+    assert(reports == 1 && registry.root.invalid && !registry.root.specified);
+    parse("[filesystem]\nfsrot=uuid:550e8400-e29b-41d4-a716-446655440000\n");
+    assert(reports == 1 && registry.root.invalid && !registry.root.specified);
+    parse("[filesystem\nfsroot=uuid:550e8400-e29b-41d4-a716-446655440000\n");
+    assert(reports == 2 && registry.root.invalid && !registry.root.specified);
+    parse("[filesystem] extra\n");
+    assert(reports == 1 && registry.root.invalid);
+}
+
 int main(void)
 {
     rules(); shebangs(); arguments(); chained_arguments(); filesystem_defaults();
-    puts("PTOS.INI parser, filesystem defaults and interpreter arguments: PASS");
+    system_root_settings();
+    puts("PTOS.INI parser, system root, filesystem defaults and interpreter arguments: PASS");
     return 0;
 }

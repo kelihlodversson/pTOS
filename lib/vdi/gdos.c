@@ -14,6 +14,7 @@
 #include <mint/fopen.h>
 #include <mint/osbind.h>
 #include "runtime.h"
+#include "rootfs.h"
 #include "gdos.h"
 #include "libvdi_driver.h"
 #include <freetype/ftfntfmt.h>
@@ -29,7 +30,7 @@
 WORD vdi_sfont_count;
 VDI_SFONT *vdi_sfonts;
 FT_Library vdi_ft_library;
-static long bootdrive = -1;
+static long system_drive = -1;
 static char sfont_dir[3 + sizeof(CONF_VDI_FONT_DIR)];
 static char sfont_path[sizeof(sfont_dir) + sizeof(((VDI_SFONT *)0)->file) + 1];
 static char sfont_wanted[sizeof(((VDI_SFONT *)0)->file)];
@@ -261,7 +262,7 @@ static long sfont_open(void *arg)
 
 static void sfont_set_dir(void)
 {
-    sfont_dir[0] = 'A' + bootdrive;
+    sfont_dir[0] = 'A' + system_drive;
     sfont_dir[1] = ':';
     strcpy(sfont_dir + 2, CONF_VDI_FONT_DIR);
 }
@@ -470,7 +471,7 @@ static BOOL sfont_system_setting(char *name)
     char *p, *end;
     const char *key;
 
-    path[0] = 'A' + bootdrive;
+    path[0] = 'A' + system_drive;
     path[1] = ':';
     strcpy(path + 2, SYSTEM_FONT_FILE);
     h = Fopen(path, 0x20a0);
@@ -532,8 +533,10 @@ void vdi_sfont_unloaded(void) { sfont_stale = TRUE; }
 void vdi_gdos_load(void)
 {
     if (!vdi_ft_library) {
-        bootdrive = dl_syscall(0x154, 11, 0x446, 0, 0, 0, 0);
-        if (bootdrive < 0 || bootdrive >= 26 || FT_New_Library(&font_memory,&vdi_ft_library)) return;
+        system_drive = ROOTFS_DRIVE;
+        if (!rootfs_visible(Dsetdrv(-1)))
+            system_drive = dl_syscall(0x154, 11, 0x446, 0, 0, 0, 0);
+        if (system_drive < 0 || system_drive >= 26 || FT_New_Library(&font_memory,&vdi_ft_library)) return;
         FT_Add_Default_Modules(vdi_ft_library);
         FT_Set_Default_Properties(vdi_ft_library);
         sfont_set_dir();

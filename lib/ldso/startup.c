@@ -103,7 +103,7 @@ int dl_start_stack(unsigned char *buffer, uint32_t capacity, uint32_t top,
 {
     STACK s;
     uint32_t n, execfn, i, at, phdr;
-    uint32_t aux[28], auxwords = 20, record = 0, snapshot = 0;
+    uint32_t aux[30], auxwords = 22, record = 0, snapshot = 0;
     int status;
 
     *rsp = *used = 0;
@@ -163,6 +163,7 @@ int dl_start_stack(unsigned char *buffer, uint32_t capacity, uint32_t top,
     aux[14] = DL_AT_PTOS_BASEPAGE; aux[15] = info->basepage;
     aux[16] = DL_AT_PTOS_BOOTDRIVE; aux[17] = info->bootdrive;
     aux[18] = DL_AT_PTOS_LOADBIAS; aux[19] = info->load_bias;
+    aux[20] = DL_AT_PTOS_ROOTDRIVE; aux[21] = info->rootdrive;
     if (vectors->entry_type != PTOS_ENTRY_PROGRAM) {
         aux[auxwords++] = DL_AT_PTOS_ENTRY_TYPE; aux[auxwords++] = vectors->entry_type;
     }

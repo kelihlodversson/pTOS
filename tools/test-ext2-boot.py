@@ -2,14 +2,18 @@
 """Run native GEMDOS ext2 tests and verify the resulting image with e2fsck."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import struct
 import subprocess
 import tempfile
 import time
+import uuid
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIVILEGE_FILES = ("PrivWrite", "PrivShrink", "PrivGrow", "PrivOpen", "PrivChown", "PrivChgrp")
@@ -101,12 +105,12 @@ def make_ext2(work, blocksize, inode_size, revision, program):
     return volume
 
 
-def boot_command(args, work, disk, serial, protected):
+def boot_command(args, work, disk, serial, second_disk, keyboard=False):
     if args.target == "hatari":
         return [os.environ.get("HATARI", "hatari"), "--tos", str(args.kernel), "--machine", "falcon",
                 "--cpulevel", "4", "--memsize", "14", "--dsp", "none", "--sound", "off",
                 "--mmu", "on", "--monitor", "vga", "--ide-master", str(disk), "--conout", "2",
-                "--fast-forward", "on", "--natfeats", "on", "--log-level", "warn"]
+                "--fast-forward", "on", "--natfeats", "on", "--confirm-quit", "off", "--log-level", "warn"]
     if args.target == "x32":
         ovmf = Path(os.environ.get("OVMF_DIR", "/usr/share/OVMF"))
         variables = work / "vars.fd"
@@ -115,6 +119,8 @@ def boot_command(args, work, disk, serial, protected):
                "-drive", f"if=pflash,readonly=on,format=raw,file={ovmf / 'OVMF_CODE_4M.fd'}",
                "-drive", f"if=pflash,format=raw,file={variables}",
                "-drive", f"format=raw,file={disk}"]
+        if second_disk:
+            cmd += ["-drive", f"format=raw,file={second_disk}"]
     else:
         machine = (["qemu-system-arm", "-M", "virt,highmem=off", "-cpu", "cortex-a7"]
                    if args.target == "arm" else ["qemu-system-m68k", "-M", "virt", "-cpu", "m68040"])
@@ -122,13 +128,27 @@ def boot_command(args, work, disk, serial, protected):
                          "-global", "virtio-mmio.force-legacy=false"]
         # The virt machines scan automatically assigned MMIO slots in
         # reverse order. Keep the four-partition boot disk first.
-        cmd += ["-drive", f"file={protected},format=raw,if=none,id=hdro,readonly=on",
-                "-device", "virtio-blk-device,drive=hdro",
-                "-drive", f"file={disk},format=raw,if=none,id=hd0",
+        if second_disk:
+            cmd += ["-drive", f"file={second_disk},format=raw,if=none,id=hdro,readonly=on",
+                    "-device", "virtio-blk-device,drive=hdro"]
+        cmd += ["-drive", f"file={disk},format=raw,if=none,id=hd0",
                 "-device", "virtio-blk-device,drive=hd0"]
+        if keyboard:
+            cmd += ["-device", "virtio-keyboard-device"]
     if os.environ.get("QEMU_DATA_DIR"):
         cmd += ["-L", os.environ["QEMU_DATA_DIR"]]
     return cmd + ["-nic", "none", "-monitor", "none", "-display", "none", "-serial", f"file:{serial}"]
+
+
+def stop_machine(machine):
+    if machine.poll() is not None:
+        return
+    machine.terminate()
+    try:
+        machine.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        machine.kill()
+        machine.wait()
 
 
 def probe(args, work, blocksize, inode_size, revision):
@@ -187,15 +207,15 @@ def probe(args, work, blocksize, inode_size, revision):
         terminal = stream if args.target == "hatari" else None
         with subprocess.Popen(boot_command(args, work, disk, serial, protected), env=env,
                               stdout=terminal, stderr=terminal) as machine:
-            deadline = time.monotonic() + (180 if terminal else 60)
-            while machine.poll() is None and time.monotonic() < deadline:
-                output = serial.read_bytes()
-                if b"Native ext2: FAIL" in output or (terminal and b"System halted" in output):
-                    break
-                time.sleep(0.1)
-            if machine.poll() is None:
-                machine.terminate()
-            machine.wait(timeout=10)
+            try:
+                deadline = time.monotonic() + (180 if terminal else 60)
+                while machine.poll() is None and time.monotonic() < deadline:
+                    output = serial.read_bytes()
+                    if b"Native ext2: FAIL" in output or (terminal and b"System halted" in output):
+                        break
+                    time.sleep(0.1)
+            finally:
+                stop_machine(machine)
     result = serial.read_text(errors="replace") if serial.is_file() else ""
     if "Native ext2: PASS" not in result:
         raise SystemExit(result + "\nMissing native ext2 success marker")
@@ -230,6 +250,203 @@ def probe(args, work, blocksize, inode_size, revision):
     print(f"Native ext2 {args.target}, {blocksize}-byte blocks, {inode_size}-byte inodes, revision {revision}: PASS")
 
 
+def choose_root(machine, serial, deadline):
+    pending = bytearray()
+
+    def receive():
+        while b"\n" not in pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([machine.stdout], [], [], remaining)[0]:
+                raise RuntimeError("timed out waiting for QEMU's monitor")
+            data = os.read(machine.stdout.fileno(), 4096)
+            if not data:
+                raise RuntimeError("QEMU closed its monitor")
+            pending.extend(data)
+        line, _, rest = pending.partition(b"\n")
+        pending[:] = rest
+        return json.loads(line)
+
+    def command(name, **arguments):
+        machine.stdin.write(json.dumps({"execute": name, "arguments": arguments}) + "\n")
+        machine.stdin.flush()
+        while True:
+            response = receive()
+            if "error" in response:
+                raise RuntimeError(response)
+            if "return" in response:
+                return
+
+    assert "QMP" in receive()
+    command("qmp_capabilities")
+    while machine.poll() is None and time.monotonic() < deadline:
+        output = serial.read_bytes()
+        if b"Press key 'X' to use X: as root" in output:
+            row, = [line for line in output.splitlines() if b"GEMDOS drives" in line]
+            offered = re.sub(rb"\x1b\[[0-9;]*m", b"", row.split(b"GEMDOS drives",1)[1])
+            if any(letter in offered for letter in (b"U", b"V")) or b"E" not in offered:
+                raise RuntimeError(f"incorrect root drive choices: {offered!r}")
+            for key in ("u", "v", "e"):
+                command("send-key", keys=[{"type": "qcode", "data": key}], **{"hold-time": 40})
+                time.sleep(0.15)
+            return
+        time.sleep(0.03)
+    raise RuntimeError("the welcome screen did not show root drive choices")
+
+
+def write_root_gpt(image, root_start, root_sectors, root_uuid):
+    entries = bytearray(128 * 128)
+    table_sectors = len(entries) // 512
+    last = root_start + root_sectors - 1
+    backup = last + table_sectors + 1
+    for row, kind, identity, start, end in (
+            (0, "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "3202a30a-5f8e-4d08-9341-77e2c7114da9", 2048, root_start - 1),
+            (1, "0fc63daf-8483-4772-8e79-3d69d8477de4", root_uuid, root_start, last)):
+        struct.pack_into("<16s16sQQ", entries, row * 128, uuid.UUID(kind).bytes_le,
+                         uuid.UUID(identity).bytes_le, start, end)
+    mbr = bytearray(512)
+    struct.pack_into("<4xB3xII", mbr, 446, 0xee, 1, backup)
+    mbr[510:] = b"\x55\xaa"
+    image.seek(0)
+    image.write(mbr)
+    for here, other, table in ((1, backup, 2), (backup, 1, last + 1)):
+        header = bytearray(512)
+        struct.pack_into("<8sIIIIQQQQ16sQIII", header, 0, b"EFI PART", 0x10000, 92, 0, 0,
+                         here, other, 34, last, uuid.UUID(int=1).bytes_le, table, 128, 128,
+                         zlib.crc32(entries))
+        struct.pack_into("<I", header, 16, zlib.crc32(header[:92]))
+        image.seek(here * 512)
+        image.write(header)
+        image.seek(table * 512)
+        image.write(entries)
+
+
+def probe_system_root(args, work, case):
+    root_uuid = "550e8400-e29b-41d4-a716-446655440000"
+    absent_uuid = "550e8400-e29b-41d4-a716-446655440001"
+    boot = work / "boot"
+    system = work / "system"
+    for tree in (boot, system):
+        (tree / "AUTO").mkdir(parents=True)
+        shutil.copyfile(args.program, tree / "AUTO" / "ROOTPROB.PRG")
+    (boot / "BOOTONLY.DAT").write_bytes(b"b")
+    (boot / "ROOTBOOT.DAT").write_bytes(b"b")
+    selected = absent_uuid if case in ("missing", "fallback") else root_uuid
+    fallback = "boot" if case in ("fallback", "duplicate") else "none"
+    settings = f"[filesystem]\nfsroot = uuid:{selected}\nroot_fallback = {fallback}\n[fat]\nuid = 42\n"
+    if case == "oversized-config":
+        settings = "; padding\n" * 6554 + settings
+    if case == "unreadable-config":
+        (boot / "PTOS.INI").mkdir()
+    else:
+        (boot / "PTOS.INI").write_text(settings)
+    (system / "PTOS.INI").write_text("[filesystem]\nfsroot = invalid\n")
+    marker = {"esp": b"C", "unsigned-esp": b"C", "gpt": b"C", "reordered": b"E", "ordinary": b"E"}.get(case, b"D")
+    (system / "ROOTBOOT.DAT").write_bytes(marker)
+    (system / "SUB").mkdir()
+    if args.target == "x32":
+        efi = boot / "EFI" / "BOOT"
+        efi.mkdir(parents=True)
+        shutil.copyfile(args.kernel, efi / "BOOTX64.EFI")
+    disk = work / "boot.img"
+    checked("sh", ROOT / "tools/mkhdisk.sh", disk, str(16 << 20), *sorted(boot.iterdir()))
+    size = 8 << 20
+    volume = work / "ext2.img"
+    with volume.open("wb") as image:
+        image.truncate(size)
+    filesystem_uuid = absent_uuid if case == "gpt" else root_uuid
+    checked("mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-U", filesystem_uuid, "-d", system, volume)
+    root = volume.read_bytes()
+    image_parts = [root]
+    if case == "duplicate":
+        image_parts.append(root)
+    elif case == "reordered":
+        checked("mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-U", absent_uuid, volume)
+        image_parts.insert(0, volume.read_bytes())
+    elif case == "override":
+        (system / "ROOTBOOT.DAT").write_bytes(b"E")
+        checked("mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-U", absent_uuid, "-d", system, volume)
+        image_parts.append(volume.read_bytes())
+    elif case == "ordinary":
+        # Firmware boots from an unsigned MBR's regular FAT partition on D:.
+        # C: has a different PTOS.INI to catch a fallback to the first drive.
+        distractor = work / "PTOS.INI"
+        distractor.write_text("[filesystem]\nfsroot = invalid\n")
+        other = work / "other.img"
+        checked("sh", ROOT / "tools/mkhdisk.sh", other, str(4 << 20), distractor)
+        with disk.open("r+b") as image, other.open("rb") as source:
+            other_start = image.seek(0, os.SEEK_END)
+            source.seek(2048 * 512)
+            shutil.copyfileobj(source, image)
+            root_start = image.tell()
+            image.write(root)
+            image.seek(446)
+            image.write(struct.pack("<4xB3xII", 0x0e, other_start // 512, (root_start - other_start) // 512))
+            image.write(struct.pack("<B3xB3xII", 0x80, 0x0e, 2048, other_start // 512 - 2048))
+            image.write(struct.pack("<4xB3xII", 0x83, root_start // 512, size // 512))
+        image_parts = []
+    with disk.open("r+b") as image:
+        start = image.seek(0, os.SEEK_END)
+        for data in image_parts:
+            image.write(data)
+        image.seek(462)
+        for index in range(len(image_parts)):
+            image.write(struct.pack("<4xB3xII", 0x83, (start + index * size) // 512, size // 512))
+        if case in ("esp", "unsigned-esp"):
+            if case == "esp":
+                image.seek(440)
+                image.write(struct.pack("<I", 0x50544f53))
+            image.seek(450)
+            image.write(b"\xef")
+        elif case == "gpt":
+            write_root_gpt(image, start // 512, size // 512, root_uuid)
+    duplicate_boot = None
+    if case == "duplicate-boot":
+        duplicate_boot = work / "duplicate.img"
+        shutil.copyfile(disk, duplicate_boot)
+    serial = work / "boot.log"
+    expected = {
+        "fallback": b"Native system root: fallback PASS",
+        "missing": b"System root: cannot mount U:",
+        "oversized-config": b"System root: cannot mount U:",
+        "unreadable-config": b"System root: cannot mount U:",
+        "duplicate-boot": b"System root: cannot mount U:",
+        "duplicate": b"fsroot UUID is ambiguous",
+        "esp": b"Native system root: drive C PASS",
+        "unsigned-esp": b"Native system root: drive C PASS",
+        "gpt": b"Native system root: drive C PASS",
+        "reordered": b"Native system root: drive E PASS",
+        "override": b"Native system root: drive E PASS",
+        "ordinary": b"Native system root: drive E PASS",
+    }.get(case, b"Native system root: drive D PASS")
+    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+    with serial.open("wb") as stream:
+        terminal = stream if args.target == "hatari" else None
+        qmp = case == "override"
+        command = boot_command(args, work, disk, serial, duplicate_boot, keyboard=qmp)
+        if qmp:
+            command += ["-qmp", "stdio"]
+        with subprocess.Popen(command, env=env, stdin=subprocess.PIPE if qmp else None,
+                              stdout=subprocess.PIPE if qmp else terminal, stderr=terminal, text=qmp) as machine:
+            deadline = time.monotonic() + (180 if terminal else 60)
+            try:
+                if qmp:
+                    choose_root(machine, serial, deadline)
+                while machine.poll() is None and time.monotonic() < deadline:
+                    output = serial.read_bytes()
+                    if expected in output or b"Native system root: FAIL" in output:
+                        break
+                    time.sleep(0.1)
+            finally:
+                stop_machine(machine)
+    output = serial.read_bytes()
+    detail = {"oversized-config": b"PTOS.INI: configuration discarded",
+              "unreadable-config": b"PTOS.INI: cannot open boot configuration",
+              "duplicate-boot": b"BOOT: cannot identify the firmware partition"}.get(case, expected)
+    if expected not in output or detail not in output or b"Native system root: FAIL" in output:
+        raise SystemExit(output.decode(errors="replace") + f"\nSystem root {case} failed")
+    print(f"Native system root {args.target}, {case}: PASS")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=("arm", "m68k", "x32", "hatari"))
@@ -237,7 +454,18 @@ def main():
     parser.add_argument("program", type=lambda path: Path(path).resolve(strict=True))
     parser.add_argument("--blocks", choices=(1024, 2048, 4096), type=int, nargs="+", default=(1024, 2048, 4096))
     parser.add_argument("--rev0", action="store_true", help="also test the original ext2 revision")
+    parser.add_argument("--root-only", action="store_true", help="test BOOT and U: system root selection")
     args = parser.parse_args()
+    if args.root_only:
+        cases = ["separate", "reordered", "missing", "fallback", "duplicate", "oversized-config", "unreadable-config"]
+        if args.target == "x32":
+            cases.extend(("esp", "unsigned-esp", "gpt", "ordinary", "duplicate-boot"))
+        if args.target != "hatari":
+            cases.append("override")
+        for case in cases:
+            with tempfile.TemporaryDirectory(prefix="ptos-system-root-") as directory:
+                probe_system_root(args, Path(directory), case)
+        return
     for blocksize in args.blocks:
         with tempfile.TemporaryDirectory(prefix="ptos-ext2-") as directory:
             probe(args, Path(directory), blocksize, 128 if blocksize == 1024 else 256, 1)

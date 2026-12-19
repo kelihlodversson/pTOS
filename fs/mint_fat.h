@@ -7,6 +7,9 @@
 struct ptos_xfs_mount;
 const struct ptos_xfs_mount *mint_fat_mount(void);
 void mint_fat_configure(const PTOS_FS_DEFAULTS *defaults);
+#if CONF_WITH_PT_LOGIN
+void mint_fat_protect_boot_volume(WORD drive);
+#endif
 LONG mint_fat_check(const fcookie *cookie);
 void mint_fat_retire(WORD drive);
 void mint_fat_reclaim(void);

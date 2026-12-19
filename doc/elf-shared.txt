@@ -70,7 +70,7 @@ are in the sections named; everything not in the table is the same.
     interpreter     /GEMSYS/LIB/X32/       /GEMSYS/LIB/ARM/       /GEMSYS/LIB/M68K/
                     LD.SO                  LD.SO                  LD.SO
     libraries in    \GEMSYS\LIB\X32\       \GEMSYS\LIB\ARM\       \GEMSYS\LIB\M68K\
-                    of the boot drive      of the boot drive      of the boot drive
+                    of the system root     of the system root     of the system root
     system call     syscall, RAX =         svc 1, r0 the          trap #1, frame
                     (1 << 32) | fn,        function, r1-r6        packed by the widths
                     RDI RSI RDX R10        the arguments          of the call
@@ -155,7 +155,7 @@ PT_INTERP must be unique, nonempty, bounded, exactly NUL-terminated and an
 absolute pathname.  The parser must validate file offsets and sizes before
 reading.  The kernel opens that exact interpreter, with no shell expansion
 or environment search. ELF slash paths are translated to GEMDOS separators
-on the explicit boot drive, independent of the caller's drive and directory.
+on the system root U:, independent of the caller's drive and directory.
 Colon, backslash and control bytes are refused. Failure to open it is a load
 failure; the main program is never entered in its place. Disabled shared
 support rejects PT_INTERP instead of falling through to static relocation.
@@ -204,7 +204,8 @@ Required auxiliary entries:
     AT_PAGESZ  address-space backend's page size (4096 initially)
     AT_EXECFN  pointer to the copied executable pathname
     AT_PTOS_BASEPAGE (0x5000)  child's own public GEMDOS basepage
-    AT_PTOS_BOOTDRIVE (0x5001) kernel boot filesystem drive, A=0 through Z=25
+    AT_PTOS_BOOTDRIVE (0x5001) BIOS boot drive, A=0 through Z=25
+    AT_PTOS_ROOTDRIVE (0x5007) system root drive, currently U:=20
     AT_PTOS_LOADBIAS (0x5002)  kernel-validated executable load bias (0 for ET_EXEC)
     AT_PTOS_LAUNCH (0x5003)    optional private DL_LAUNCH startup record
     AT_PTOS_LAUNCH_VECTORS (0x5004)
@@ -439,7 +440,7 @@ Installation layout, one directory per architecture (ARM and M68K the same):
     /GEMSYS/LIB/ARM/...        the ARM ones
     /GEMSYS/LIB/M68K/...       the m68k ones
 
-These are paths rooted on the ptOS boot filesystem, translated by the file
+These are paths rooted on the ptOS system filesystem, translated by the file
 interface; they do not presume a Linux root filesystem.  DT_NEEDED and
 DT_SONAME are case-sensitive ELF names even where the filesystem folds case;
 define identity checks before caching.  Initially allow bare dependency
@@ -484,8 +485,9 @@ Initial runtime filesystem profile
 ----------------------------------
 
 The build produces obj/ldso/ld.so; install it as GEMSYS\LIB\X32\LD.SO
-on the kernel boot drive. Dependencies are searched only in that directory,
-using AT_PTOS_BOOTDRIVE, never the current drive, directory or environment.
+on U:. Dependencies are searched only in that directory, using
+AT_PTOS_ROOTDRIVE. An older kernel supplying only AT_PTOS_BOOTDRIVE uses
+that value instead.
 The main executable must supply PT_PHDR so LD.SO can derive its load bias
 from AT_PHDR. Interpreter link base is zero; bootstrap accepts only symbol-free
 RELATIVE and RELATIVE64 self relocations, validates all writes before applying
@@ -692,7 +694,7 @@ CONF_WITH_DYNAMIC_CLI. EmuDesk also links libaes.so. Each executable names
 library pages between the desktop and console processes.
 
 make stages LD.SO, LIBC.SO and LIBCMPT.SO under obj/ldso/runtime/GEMSYS/LIB/X32.
-Install that GEMSYS tree on the boot drive beside EMUCON.TOS/EMUDESK.PRG;
+Install that GEMSYS tree on the system root beside EMUCON.TOS/EMUDESK.PRG;
 make test-dir and make test-hd include it automatically. The runtime libraries
 are required even for fallback to the external console when the desktop is
 missing. Shared-library support remains opt-in; without it these consumers
@@ -715,7 +717,7 @@ Objects are ELF32 EM_ARM, little endian, EABI version 5 with the hard-float ABI
 e_flags.  A program is a fixed-address ET_EXEC linked at 0x400000 or above, a
 page up from the headers (-Wl,-Ttext-segment=0x401000), with PT_INTERP
 /GEMSYS/LIB/ARM/LD.SO, and the libraries it needs are looked up in
-\GEMSYS\LIB\ARM\ of the boot drive.  Programs and libraries are built with
+\GEMSYS\LIB\ARM\ of the system root. Programs and libraries are built with
 -fPIC and linked with --hash-style=sysv; the bare-metal GNU toolchain
 (arm-unknown-ptos-elf-) does.  The libraries are compiled for ARMv6K with VFP, the
 oldest core the system runs on, so that the same files go on every card.
@@ -774,7 +776,7 @@ Objects are big-endian ELF32 EM_68K, linked with -z max-page-size=4096 and
 and EF_M68K_FASTCALL (0x00002000). Zero flags are valid.  A program is a fixed-address
 ET_EXEC at 0x400000 or above, a page up from the headers
 (-Wl,-Ttext-segment=0x401000), with PT_INTERP /GEMSYS/LIB/M68K/LD.SO; its
-libraries are looked up in \GEMSYS\LIB\M68K\ of the boot drive.  Programs
+libraries are looked up in \GEMSYS\LIB\M68K\ of the system root. Programs
 and libraries are PIC with --hash-style=sysv, and --no-as-needed where a
 library must be recorded even if nothing refers to it.  The linker makes a
 PT_GNU_RELRO, which LD.SO seals.

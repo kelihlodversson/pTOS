@@ -1,5 +1,6 @@
 /* A GEMDOS directory of mounted volumes. GPL-2.0-or-later. */
 #include "emutos.h"
+#include "rootfs.h"
 #include "fs.h"
 #include "gemerror.h"
 #include "mint_fat.h"
@@ -200,7 +201,7 @@ static void volume_label(WORD device, VOLUME_ENTRY *entry)
 
 static VOLUME_CATALOG *build_catalog(void)
 {
-    ULONG visible = drvbits & ~(1UL << VOLUMEFS_DRIVE);
+    ULONG visible = drvbits & ~((1UL << VOLUMEFS_DRIVE) | (1UL << ROOTFS_DRIVE));
 #if XFS_BIO_PARTITION_SLOTS
     WORD devices = xfs_bio_device_limit();
 #else
@@ -269,7 +270,8 @@ LONG volumefs_find(const char *name, char *canonical, UWORD *volume, ULONG *gene
         return E_OK;
     }
     if (alias) {
-        if (alias == VOLUMEFS_DRIVE + 1 || !(drvbits & (1UL << (alias - 1)))) return EFILNF;
+        if (alias == VOLUMEFS_DRIVE + 1 || alias == ROOTFS_DRIVE + 1 ||
+            !(drvbits & (1UL << (alias - 1)))) return EFILNF;
         if (!canonical) {
             if (xfs_drive_label(alias - 1,NULL,0,generation)) return EFILNF;
             *volume = alias;

@@ -96,17 +96,18 @@ class Guest:
         self.log = self.output / "boot.log"
         self.monitor = self.root / "monitor.sock"
         self.log.write_text("")
-        disks = ["format=raw,file=fat:rw:" + str(esp), "format=raw,file=fat:rw:" + str(second)]
-        if shared_runtime:
-            # File-backed shared pages need a stable FAT identity and chain;
-            # use real sectors for the shared-runtime integration run.
-            disks = []
-            for name, source in (("system", esp), ("second", second)):
-                image = self.root / (name + ".img")
-                subprocess.run(["tools/mkhdisk.sh", str(image), "33554432"] +
-                               [str(path) for path in sorted(source.iterdir())],
-                               check=True, stdout=subprocess.DEVNULL)
-                disks.append("format=raw,file=" + str(image))
+        # Use real FAT sectors for shared file mappings. Distinct MBR disk
+        # signatures identify the boot partition among equal-sized disks.
+        disks = []
+        for name, source, signature in (("system", esp, b"PTOS"), ("second", second, b"DATA")):
+            image = self.root / (name + ".img")
+            subprocess.run(["tools/mkhdisk.sh", str(image), "33554432"] +
+                           [str(path) for path in sorted(source.iterdir())],
+                           check=True, stdout=subprocess.DEVNULL)
+            with image.open("r+b") as stream:
+                stream.seek(440)
+                stream.write(signature)
+            disks.append("format=raw,file=" + str(image))
         self.process = subprocess.Popen([
             args.qemu, "-machine", "pc", "-m", "256", "-cpu", "qemu64,+pdpe1gb",
             "-drive", "if=pflash,format=raw,readonly=on,file=" + args.ovmf_code,
@@ -361,7 +362,7 @@ def desktop(guest):
     guest.screenshot("selector")
     guest.cancel_selector(frame)
     frame = guest.select_inf()
-    assert frame["path"] == "C:\\*.INF" and "INFS" in frame["rows"]
+    assert frame["path"] == "U:\\*.INF" and "INFS" in frame["rows"]
     # The native drive grid retains enabled and disabled drive behavior.
     count = guest.text().count("x32 desktop selector WAIT")
     guest.move(*frame["controls"][7])  # A is absent and disabled.
@@ -416,7 +417,7 @@ def desktop(guest):
     frame = guest.select_inf()
     for depth in range(12):
         frame = guest.selector_click(frame["rows"]["LONGDIR0"], short=True)
-        expected_path = "C:\\" + "LONGDIR0\\" * (depth + 1) + "*.INF"
+        expected_path = "U:\\" + "LONGDIR0\\" * (depth + 1) + "*.INF"
         # GEM displays only the leading 38 characters of the full path.
         assert frame["path"] == expected_path[:38]
         assert "DEPTH%02d.INF" % (depth + 1) in frame["rows"]
@@ -429,10 +430,10 @@ def desktop(guest):
     guest.screenshot("selector-path-limit")
     guest.move(*frame["controls"][51])
     guest.click()
-    guest.wait("x32 desktop selector ACCEPT C:\\" + "LONGDIR0\\" * 12 + "LONGNAME.INF")
+    guest.wait("x32 desktop selector ACCEPT U:\\" + "LONGDIR0\\" * 12 + "LONGNAME.INF")
     guest.ready(3)
     frame = guest.select_inf()
-    assert frame["path"] == "C:\\*.INF"
+    assert frame["path"] == "U:\\*.INF"
     frame = guest.selector_click(frame["rows"]["TYPED.INF"])
     assert frame["name"] == "TYPED.INF"
     guest.key("esc")
@@ -440,19 +441,19 @@ def desktop(guest):
         guest.key(key)
     guest.screenshot("selector-edited-filename")
     guest.key("ret")
-    guest.wait(r"x32 desktop selector ACCEPT C:\\(?i:edited\.inf)\r?\n", regex=True)
+    guest.wait(r"x32 desktop selector ACCEPT U:\\(?i:edited\.inf)\r?\n", regex=True)
     guest.ready(4)
     guest.screenshot("read-inf-return")
     frame = guest.select_inf()
     guest.move(*frame["rows"]["TYPED.INF"])
     guest.double_click()
-    guest.wait("x32 desktop selector ACCEPT C:\\TYPED.INF")
+    guest.wait("x32 desktop selector ACCEPT U:\\TYPED.INF")
     guest.ready(5)
     guest.screenshot("selector-double-click-return")
     # The console transition drops the graphical association. Returning to
     # AES loads a fresh ring-3 desktop with the saved shell context.
     guest.key("ctrl-z")
-    guest.wait("C:\\>")
+    guest.wait("U:\\>")
     for key in ("e", "x", "i", "t", "ret"):
         guest.key(key)
     guest.ready(6)
@@ -601,10 +602,10 @@ def libaes_desktop(guest):
             guest.wait("x32 desktop CH_EXIT %d 0025" % background[2])
     before = len(guest.text())
     guest.key("ctrl-z")
-    text = guest.wait(r"x32 desktop LAUNCH \d+ (?:C:\\)?EMUCON.TOS",after=before,regex=True)
-    pid = int(re.findall(r"x32 desktop LAUNCH (\d+) (?:C:\\)?EMUCON.TOS",text[before:])[-1])
+    text = guest.wait(r"x32 desktop LAUNCH \d+ (?:[CU]:\\)?EMUCON.TOS",after=before,regex=True)
+    pid = int(re.findall(r"x32 desktop LAUNCH (\d+) (?:[CU]:\\)?EMUCON.TOS",text[before:])[-1])
     assert pid > 0
-    guest.wait("C:\\>",after=before)
+    guest.wait(r"[CU]:\\>",after=before,regex=True)
     guest.screenshot("console-shell")
     for key in ("e","x","i","t","ret"): guest.key(key)
     guest.wait("x32 desktop CH_EXIT %d 0000" % pid)
@@ -766,10 +767,10 @@ def main():
             elif mode in ("no-shell", "malformed-shell"):
                 if mode == "no-shell":
                     text = guest.wait("  SHELL.TOS", timeout=30, allow_exit=True)
-                    assert "no shell found in the root directory of C:" in text
+                    assert "no shell found in U:\\" in text
                     assert all(name in text for name in ("EMUCON.TOS", "EMUCON2.TOS", "COMMAND.TOS"))
                 else:
-                    text = guest.wait(r"EmuCON: cannot start C:\EMUCON.TOS (error -", timeout=30, allow_exit=True)
+                    text = guest.wait(r"EmuCON: cannot start U:\EMUCON.TOS (error -", timeout=30, allow_exit=True)
                 assert "Welcome to EmuCON" not in text and "x32 desktop CPL3 PASS" not in text
                 print(mode + " diagnostic: PASS", flush=True)
             else:
@@ -777,7 +778,7 @@ def main():
                     guest.wait("LD.SO: cannot load libaes.so")
                 elif mode == "malformed-desktop":
                     guest.wait("Desktop: cannot start (error -")
-                guest.wait("C:\\>", timeout=25)
+                guest.wait("U:\\>", timeout=25)
                 assert "x32 desktop CPL3 PASS" not in guest.text()
                 print(mode + " boots external EmuCON: PASS", flush=True)
         finally:

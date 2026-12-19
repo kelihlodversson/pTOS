@@ -5,6 +5,7 @@
 #include "string.h"
 #include "fs.h"
 #include "xfs.h"
+#include "rootfs.h"
 #include "proc.h"
 #include "bdosstub.h"
 #include "gemerror.h"
@@ -97,6 +98,13 @@ long xopen_bounded(const char *path, WORD mode, LONG max_fd)
 {
     assert(max_fd == INT32_MAX);
     return open_fixture(path, mode);
+}
+
+LONG xfs_open_boot_config(WORD device, BOOL physical)
+{
+    assert(device == 2);
+    assert(!physical);
+    return open_fixture("C:\\PTOS.INI", RO_MODE);
 }
 
 LONG xfs_open_program(const char *path, XFS_FILE **out)
@@ -319,7 +327,7 @@ static void redirect_vectors(void)
 int main(void)
 {
     parent.p_curdrv = 2;
-    binfmt_boot_init();
+    binfmt_boot_init(bootdev,FALSE);
     reset(NORMAL);
     assert(load() == 0 && interpreter_opens == 1 && !allocations && !handles);
     reset(CLOSE_PROBE);

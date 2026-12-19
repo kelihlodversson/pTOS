@@ -40,7 +40,7 @@ static void shell_preinit(unsigned argc, char **argv, char **envp)
     if (argc > 1) {
         /* The default DTA aliases p_cmdlin: this deliberately overwrites it. */
         if ((LONG)Fsfirst("C:\\ROOT.DAT",0) != 0 ||
-            (LONG)file_call(0x3b,(uintptr_t)"C:\\WORK",0) != 0) return;
+            (LONG)file_call(0x3b,(uintptr_t)"U:\\WORK",0) != 0) return;
     }
     preinit_ok = 1;
 }
@@ -80,11 +80,11 @@ int gem_shell_checks(AESGLOBAL *global, int child, int argv_path)
     for (i = 0; i < 128; i++) VERIFY((UBYTE)tail[i] == launch_tail[i]);
     VERIFY(shel_envrn(&value,"PTOS_SHELL_ABSENT=") == 1 && !value);
     if (!child) return 0;
-    VERIFY(equal(command,"C:\\APPS\\GEMSHELL.TOS"));
+    VERIFY(equal(command,"U:\\APPS\\GEMSHELL.TOS"));
     VERIFY(shel_envrn(&value,"SHELLTEST=") == 1 && value && equal(value,"value"));
     VERIFY(mt_shel_envrn(&value,"SHELLTEST",global) == 1 && value && equal(value,"=value"));
     VERIFY((LONG)file_call(0x47,(uintptr_t)cwd,0) == 0);
-    VERIFY((LONG)file_call(0x3b,(uintptr_t)"C:\\WORK",0) == 0);
+    VERIFY((LONG)file_call(0x3b,(uintptr_t)"U:\\WORK",0) == 0);
     VERIFY(shel_read(again,saved) == 1 && equal(command,again));
     for (i = 0; i < 128; i++) VERIFY(tail[i] == saved[i]);
     original_dta = (uintptr_t)Fgetdta();
@@ -92,7 +92,7 @@ int gem_shell_checks(AESGLOBAL *global, int child, int argv_path)
     Fsetdta((void *)(uintptr_t)dta);
     VERIFY((uintptr_t)Fgetdta() == (uintptr_t)dta);
     copy(again,"SHELL.DAT");
-    VERIFY(shel_find(again) == 1 && equal(again,"C:\\APPS\\SHELL.DAT"));
+    VERIFY(shel_find(again) == 1 && equal(again,"U:\\APPS\\SHELL.DAT"));
     copy(again,"CURRENT.DAT");
     VERIFY(mt_shel_find(again,global) == 1 && equal(again,"CURRENT.DAT"));
     copy(again,"ROOT.DAT");
@@ -104,7 +104,7 @@ int gem_shell_checks(AESGLOBAL *global, int child, int argv_path)
         VERIFY(shel_find(again) == 0 && equal(again,"SEARCH.DAT"));
     } else VERIFY(shel_find(again) == 1 && equal(again,"C:\\RPATH\\SEARCH.DAT"));
     copy(again,"*.DAT");
-    VERIFY(shel_find(again) == 1 && equal(again,"C:\\APPS\\*.DAT"));
+    VERIFY(shel_find(again) == 1 && equal(again,"U:\\APPS\\*.DAT"));
     copy(again,"ABSENT.DAT");
     VERIFY(shel_find(again) == 0 && equal(again,"ABSENT.DAT"));
     VERIFY((uintptr_t)Fgetdta() == (uintptr_t)dta);

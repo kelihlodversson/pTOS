@@ -39,9 +39,7 @@
 #include "biosmem.h"
 #include "xhdi.h"
 #include "intmath.h"
-#if CONF_WITH_XFS_BIO
 #include "xfs_bio_disk.h"
-#endif
 
 #if CONF_WITH_NATIVE_ABI
 PUN_INFO *pun_ptr;      /* fixed address on m68k (tosvars.ld), ordinary
@@ -55,7 +53,7 @@ PUN_INFO *pun_ptr;      /* fixed address on m68k (tosvars.ld), ordinary
 
 BLKDEV blkdev[BLKDEVNUM];
 
-#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#if XFS_BIO_PARTITION_SLOTS
 static struct {
     BLKDEV partition;
     ULONG generation;
@@ -86,7 +84,7 @@ void xfs_bio_forget_partitions(UWORD unit)
             unlettered[slot].partition.flags = 0;
 }
 
-static BLKDEV *admit_unlettered(void)
+static BLKDEV *admit_unlettered(int *device)
 {
     WORD slot;
 
@@ -96,6 +94,7 @@ static BLKDEV *admit_unlettered(void)
             continue;
         if (slot == unlettered_limit) unlettered_limit++;
         unlettered[slot].generation++;
+        *device = BLKDEVNUM + slot;
         return &unlettered[slot].partition;
     }
     return NULL;
@@ -109,8 +108,9 @@ static PUN_INFO pun_info;
  */
 #if CONF_WITH_BOOT_SECTOR
 static LONG blkdev_hdv_boot(void);
-static LONG bootcheck(void);
-static WORD hd_boot_read(void);
+static LONG boot_sector(WORD drive);
+static LONG bootcheck(WORD drive);
+static WORD hd_boot_read(WORD drive);
 #endif
 static void blkdev_hdv_init(void);
 LONG blkdev_mediach(WORD dev);          /* (global: the classic entry points call them) */
@@ -246,7 +246,7 @@ static void blkdev_hdv_init(void)
     /* Start with no drives. This matters for EmuTOS-RAM, because the system
      * variables are not automatically reinitialized. */
     drvbits = 0;
-#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#if XFS_BIO_PARTITION_SLOTS
     unlettered_limit = 0;
     memset(unlettered, 0, sizeof(unlettered));
 #endif
@@ -308,14 +308,9 @@ static void bus_init(void)
  */
 LONG blkdev_boot(void)
 {
-    KDEBUG(("drvbits = %08lx\n",drvbits));
+    WORD drive = bootflags & BOOTFLAG_SKIP_HDD_BOOT ? FLOPPY_BOOTDEV : bootdev;
 
-    /*
-     * if the user decided to skip hard drive boot, we set the
-     * boot device to floppy A:
-     */
-    if (bootflags & BOOTFLAG_SKIP_HDD_BOOT)
-        bootdev = FLOPPY_BOOTDEV;
+    KDEBUG(("drvbits = %08lx\n",drvbits));
 
     /*
      * if the user decided to skip AUTO programs, we don't
@@ -329,13 +324,13 @@ LONG blkdev_boot(void)
      * hard disk booting (if applicable) is handled by
      * disk_try_dmaboot().
      */
-    if (bootdev >= NUMFLOPPIES)
+    if (drive >= NUMFLOPPIES)
         return 0;
 
     /*
      * execute the bootsector code (if present)
      */
-    return blkdev_hdv_boot();
+    return boot_sector(drive);
 }
 
 /*
@@ -343,9 +338,14 @@ LONG blkdev_boot(void)
  */
 static LONG blkdev_hdv_boot(void)
 {
+    return boot_sector(bootdev);
+}
+
+static LONG boot_sector(WORD drive)
+{
     LONG err;
 
-    err = bootcheck();
+    err = bootcheck(drive);
     KDEBUG(("bootcheck() returns %ld\n",err));
 
     if (err == 0) {     /* if bootable, jump into it */
@@ -356,14 +356,14 @@ static LONG blkdev_hdv_boot(void)
     return err;         /* may never be reached, if booting */
 }
 
-static LONG bootcheck(void)
+static LONG bootcheck(WORD drive)
 {
     WORD err;
 
-    if ((bootdev < 0) || (bootdev >= BLKDEVNUM))
+    if ((drive < 0) || (drive >= BLKDEVNUM))
         return 2;   /* couldn't load */
 
-    err = (bootdev < NUMFLOPPIES) ? flop_boot_read() : hd_boot_read();
+    err = (drive < NUMFLOPPIES) ? flop_boot_read(drive) : hd_boot_read(drive);
     if (err)
         return 3;   /* unreadable */
 
@@ -382,14 +382,14 @@ static LONG bootcheck(void)
     return 0;       /* bootable */
 }
 /*
- * read boot sector from 'bootdev' into 'dskbufp'
+ * read boot sector from the requested drive into 'dskbufp'
  *
  * since the 'dskbufp' buffer is only 2 physical sectors in size, we
  * can't use blkdev_rwabs(), so we use disk_rw()
  */
-static WORD hd_boot_read(void)
+static WORD hd_boot_read(WORD drive)
 {
-    BLKDEV *b = &blkdev[bootdev];
+    BLKDEV *b = &blkdev[drive];
 
     return (WORD)disk_rw(b->unit,RW_READ,b->start,1,dskbufp);
 }
@@ -435,19 +435,20 @@ static BOOL getbpb_allowed(char *id)
 }
 
 /*
- * Add a partition's details to the device's partition description.
+ * Add a partition and return its BIOS or private BIO device number.
  */
-int add_partition(UWORD unit, LONG *devices_available, char id[], ULONG start, ULONG size)
+int add_partition(UWORD unit, LONG *devices_available, char id[], ULONG start, ULONG size,
+                  const UBYTE *gpt_guid)
 {
-    int logical;
+    int logical, device;
     BLKDEV *b;
 
-    logical = next_logical(devices_available);
+    device = logical = next_logical(devices_available);
     if (logical >= 0)
         b = blkdev + logical;
-#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#if XFS_BIO_PARTITION_SLOTS
     else if (size)
-        b = admit_unlettered();
+        b = admit_unlettered(&device);
 #endif
     else
         b = NULL;
@@ -463,6 +464,19 @@ int add_partition(UWORD unit, LONG *devices_available, char id[], ULONG start, U
     b->id[1] = id[1];
     b->id[2] = id[2];
     b->id[3] = '\0';
+#if CONF_WITH_GPT_SUPPORT
+    if (gpt_guid) {
+        /* GPT stores the first three UUID fields as little-endian integers. */
+        static const UBYTE order[] = {3,2,1,0,5,4,7,6,8,9,10,11,12,13,14,15};
+        unsigned i;
+
+        for (i = 0; i < sizeof(order); i++)
+            b->guid[i] = gpt_guid[order[i]];
+    } else
+        memset(b->guid,0,sizeof(b->guid));
+#else
+    UNUSED(gpt_guid);
+#endif
     b->start = start;
     b->size  = size;
 
@@ -479,7 +493,7 @@ int add_partition(UWORD unit, LONG *devices_available, char id[], ULONG start, U
         *devices_available &= ~(1L << logical);
     }
 
-    return 0;
+    return device;
 }
 
 
@@ -1054,7 +1068,7 @@ LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
 
     if (drive >= 0 && drive < BLKDEVNUM)
         partition = &blkdev[drive];
-#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#if XFS_BIO_PARTITION_SLOTS
     else if (drive >= BLKDEVNUM && drive < xfs_bio_device_limit())
         partition = &unlettered[drive - BLKDEVNUM].partition;
 #endif
@@ -1077,6 +1091,9 @@ LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
         out->sector_size = SECTOR_SIZE;
         out->removable = TRUE;
         memset(out->id, 0, sizeof(out->id));
+#if CONF_WITH_GPT_SUPPORT
+        memset(out->guid, 0, sizeof(out->guid));
+#endif
         return E_OK;
     }
     if (!disk->valid || disk->psshift < 9 || disk->psshift > 16 ||
@@ -1090,6 +1107,9 @@ LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
     out->sector_size = 1UL << disk->psshift;
     out->removable = (disk->features & UNIT_REMOVABLE) != 0;
     memcpy(out->id, partition->id, sizeof(out->id));
+#if CONF_WITH_GPT_SUPPORT
+    memcpy(out->guid, partition->guid, sizeof(out->guid));
+#endif
     return E_OK;
 }
 
@@ -1128,7 +1148,7 @@ void xfs_bio_accept_media(WORD drive)
 
 LONG xfs_bio_media(WORD drive)
 {
-#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#if XFS_BIO_PARTITION_SLOTS
     if (drive >= BLKDEVNUM) {
         if (!xfs_bio_partition_generation(drive)) return E_CHNG;
         return disk_mediach(unlettered[drive - BLKDEVNUM].partition.unit);

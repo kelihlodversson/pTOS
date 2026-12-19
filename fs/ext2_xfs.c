@@ -1904,3 +1904,39 @@ BOOL ext2_partition(WORD drive)
         return FALSE;
     return !memcmp(volume.id,"LNX",3) || !memcmp(volume.id,"\0D\x83",3);
 }
+
+LONG ext2_probe_uuid(WORD drive, const UBYTE uuid[16])
+{
+    XFS_BIO_VOLUME volume;
+    UBYTE *buffer;
+    ULONG sector, offset, count;
+    const ext2_sb *sb;
+    LONG rc;
+
+    if (xfs_bio_volume(drive,FALSE,&volume) < 0 || !ext2_partition(drive) ||
+        volume.sector_size > 4096)
+        return 0;
+    sector = 1024 / volume.sector_size;
+    offset = 1024 % volume.sector_size;
+    count = (offset + sizeof(ext2_sb) + volume.sector_size - 1) / volume.sector_size;
+    buffer = kmalloc(count * volume.sector_size);
+    if (!buffer)
+        return ENSMEM;
+    rc = xfs_bio_transfer(&volume,FALSE,sector,count,buffer);
+    if (rc == E_OK) {
+        sb = (const ext2_sb *)(buffer + offset);
+        rc = le2cpu16(sb->s_magic) == EXT2_SUPER_MAGIC && !memcmp(sb->s_uuid,uuid,16);
+    }
+    kfree(buffer,count * volume.sector_size);
+    return rc;
+}
+
+BOOL ext2_mounted_uuid_matches(const fcookie *cookie, const UBYTE uuid[16])
+{
+    const COOKIE *root;
+
+    if (cookie->fs != &ext2_filesys)
+        return FALSE;
+    root = (const COOKIE *)cookie->index;
+    return root->s->sbi.s_sb && !memcmp(root->s->sbi.s_sb->s_uuid,uuid,16);
+}

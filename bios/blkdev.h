@@ -112,7 +112,8 @@ LONG blkdev_avail(WORD dev);
 UWORD compute_cksum(const UWORD *buf);
 WORD get_shift(ULONG blocksize);
 
-int add_partition(UWORD unit, LONG *devices_available, char id[], ULONG start, ULONG size);
+int add_partition(UWORD unit, LONG *devices_available, char id[], ULONG start, ULONG size,
+                  const UBYTE *gpt_guid);
 
 /* critical error handling */
 #if CONF_WITH_NATIVE_ABI
@@ -156,6 +157,9 @@ LONG call_etv_critic(WORD error,WORD device);   /* in vectors.S */
 struct _blkdev
 {
     char        id[4];          /* XHDI partition id (GEM, BGM, RAW, \0D6, ...) */
+#if CONF_WITH_GPT_SUPPORT
+    UBYTE       guid[16];       /* GPT unique partition GUID in UUID byte order */
+#endif
     ULONG       start;          /* physical start sector */
     ULONG       size;           /* physical sectors */
     UBYTE       flags;          /* general flag byte (see above for definitions) */

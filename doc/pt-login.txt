@@ -11,11 +11,14 @@ Hatari boot ptos1024k.img with --machine falcon --cpulevel 4 --mmu on
 the 68040 backend for the executable handoff to EmuDesk.
 
 Boot the corresponding kernel as for the normal external desktop. Install
-the system on the trusted ext2 volume assigned to C: at startup. See
-doc/ext2.txt for supported partition types and filesystem features. On
-UEFI keep BOOTX64.EFI on a FAT EFI System Partition (GPT ESP or MBR type
-0xEF). Put the ext2 system partition before any other ptOS-visible disk
-partitions so ptOS assigns it C:.
+the system on a trusted ext2 volume. It appears at U: during startup.
+By default, the login profile uses the fixed system drive C: as the backing
+volume. To choose another volume, place [filesystem] fsroot = uuid:<id>
+in the boot volume's PTOS.INI. See doc/binfmt.txt for the root selection
+rules and doc/ext2.txt for supported ext2 formats. On UEFI keep BOOTX64.EFI
+on a FAT EFI System Partition (GPT ESP or MBR type 0xEF).
+The FAT boot volume belongs to root and only root can write to it through
+its drive letter or the V: volume catalogue.
 
 Ext2 names are case-sensitive. Copy pt/login.app to the system root as
 LOGIN.APP, emudesk.prg as EMUDESK.PRG, and obj/ldso/runtime/GEMSYS to GEMSYS
@@ -31,9 +34,9 @@ fresh 32-byte binary etc/login.key.
     (umask 077; dd if=/dev/urandom of=etc/login.key bs=32 count=1)
 
 The greeter uses this key with the account name and previous hash to derive
-a fresh salt for password changes. Keep it on the protected boot volume.
+a fresh salt for password changes. Keep it on the protected system volume.
 
-This profile starts LOGIN.APP directly from C: on every boot. It requires
+This profile starts LOGIN.APP directly from U: on every boot. It requires
 an ext2 system root owned by root with no group or other write access.
 It disables boot-drive selection and skips cartridge programs, DMA boot, boot sectors,
 AUTO, command boot and the early/recovery CLI.
@@ -56,12 +59,12 @@ Use the standard seven passwd and nine shadow fields. The passwd password
 field is x. UID and GID are decimal MiNT IDs from 0 to 65534. Root login is
 reserved for offline administration. The home field must be an absolute
 path, accessible after the identity change. A drive prefix selects a
-GEMDOS volume. A leading slash without a drive selects the boot volume.
+GEMDOS volume. A leading slash without a drive selects the system root on U:.
 Create the home before first login and give it to the account's UID and
 GID. For the example, use owner 1000:100 and mode 0700 on USERS/ALICE, with
 root-owned mode 0755 on USERS.
 The passwd shell field is informational for this graphical login. Start
-EmuDesk from the boot drive.
+EmuDesk from U:.
 
 A last-change value of zero requires a password change. In the example the
 empty shadow hash allows whoever is at the console to claim that account:

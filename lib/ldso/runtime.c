@@ -21,7 +21,7 @@ typedef struct {
 
 static OBJECT objects[DL_MAX_OBJECTS], self;
 static DL_GRAPH graph;
-static uint32_t used_objects, argc, bootdrive, initialized, finalized;
+static uint32_t used_objects, argc, rootdrive, initialized, finalized;
 static const uint32_t *argv, *envp;
 static const char *error_name;
 static char error_buffer[64];
@@ -29,7 +29,7 @@ extern const uint64_t dl_self_pointer64;
 
 const DL_GRAPH *dl_startup_scope(void) { return &graph; }
 DL_FILE_IMAGE *dl_interpreter(void) { return &self.file; }
-int dl_boot_drive(void) { return bootdrive; }
+int dl_root_drive(void) { return rootdrive; }
 
 /* LD.SO itself can be in the scope. Keep the relocation plan outside all
  * ELF images, including the interpreter's own data and BSS. */
@@ -167,7 +167,7 @@ static int acquire(void *context, const char *name, DL_MAPPING *mapping)
     for (i = 1; i < used_objects; i++)
         if (objects[i].identity == identity && !equal(objects[i].canonical, canon))
             return DL_BAD_ELF;
-    path[0] = 'A' + bootdrive; path[1] = ':';
+    path[0] = 'A' + rootdrive; path[1] = ':';
     for (i = 0; DL_LIBDIR[i]; i++) path[i + 2] = DL_LIBDIR[i];
     for (j = 0; ; j++) { path[i + 2 + j] = canon[j]; if (!canon[j]) break; }
     o = &objects[used_objects];
@@ -281,6 +281,7 @@ uint32_t dl_runtime(const uint32_t *stack)
 {
     const uint32_t *aux, *v;
     uint32_t i, phdr = 0, phnum = 0, entry = 0, base = 0, bias = UINT32_MAX;
+    uint32_t bootdrive = UINT32_MAX;
     const unsigned char *header;
     const DL_IMAGE *copy_images[DL_MAX_OBJECTS];
     DL_MAPPING root;
@@ -293,7 +294,7 @@ uint32_t dl_runtime(const uint32_t *stack)
     envp = argv + argc + 1;
     for (v = envp, i = 0; i < 16384 && *v; i++, v++) ;
     if (i == 16384) return fail();
-    aux = v + 1; bootdrive = UINT32_MAX;
+    aux = v + 1; rootdrive = UINT32_MAX;
     for (i = 0; i < 32 && aux[0]; i++, aux += 2) {
         switch (aux[0]) {
         case 3: phdr = aux[1]; break;
@@ -306,10 +307,12 @@ uint32_t dl_runtime(const uint32_t *stack)
         case DL_AT_PTOS_LAUNCH: launch = (DL_LAUNCH *)(uintptr_t)aux[1]; break;
         case DL_AT_PTOS_LAUNCH_VECTORS: launch_vectors = (const DL_LAUNCH_VECTORS *)(uintptr_t)aux[1]; break;
         case DL_AT_PTOS_BOOTDRIVE: bootdrive = aux[1]; break;
+        case DL_AT_PTOS_ROOTDRIVE: rootdrive = aux[1]; break;
         case DL_AT_PTOS_LOADBIAS: bias = aux[1]; break;
         }
     }
-    if (i == 32 || !phdr || !phnum || phnum > DL_MAX_PHDRS || !base || !entry || bootdrive >= 26) return fail();
+    if (rootdrive == UINT32_MAX) rootdrive = bootdrive;
+    if (i == 32 || !phdr || !phnum || phnum > DL_MAX_PHDRS || !base || !entry || rootdrive >= 26) return fail();
     if (bias == UINT32_MAX || !loaded(&objects[0], (const unsigned char *)(uintptr_t)phdr, phnum, bias)) return fail();
     header = (const unsigned char *)(uintptr_t)base;
     if (!loaded(&self, header + word(header + 28), half(header + 44), base)) return fail();

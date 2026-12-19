@@ -6,6 +6,7 @@
 #include "cdisbind.h"
 #include "gemerror.h"
 #include "runtime.h"
+#include "rootfs.h"
 #include "../../include/mman.h"
 #include <mint/osbind.h>
 
@@ -41,15 +42,16 @@ static void pixel_components(uint32_t pixel, short rgb[3])
 }
 
 /* XaAES PA01 files contain 256 big-endian RGB triples in VDI pen order. */
-static void boot_palette_load(struct vdi_palette *palette)
+static void system_palette_load(struct vdi_palette *palette)
 {
     char path[] = "A:\\GEMSYS\\PALETTE.PAL";
     unsigned char data[4 + 256*3*2 + 1], *p;
-    long drive, file, size;
+    long drive = ROOTFS_DRIVE, file, size;
     unsigned int i, pen;
     short rgb[3];
 
-    drive = dl_syscall(0x154, 11, 0x446, 0, 0, 0, 0); /* S_GETLVAL(_bootdev) */
+    if (!rootfs_visible(Dsetdrv(-1)))
+        drive = dl_syscall(0x154, 11, 0x446, 0, 0, 0, 0);
     if (drive < 0 || drive >= 26) return;
     path[0] += drive;
     file = Fopen(path, 0x20a0);
@@ -107,7 +109,7 @@ void vdi_palette_init(struct vdi_palette *palette)
     /* The disk read can block. Publish only a complete starting palette,
      * and keep it separate from per-workstation vs_color changes. */
     default_palette_init(palette);
-    boot_palette_load(palette);
+    system_palette_load(palette);
     lock_palette();
     if (ready)
         __builtin_memcpy(palette, &initial, sizeof(initial));

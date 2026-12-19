@@ -1,6 +1,6 @@
 /* Standard ELF32 argc/argv/envp/auxv and private mapping probe (#660). */
 #include <stdint.h>
-#include "../../lib/ldso/launch.h"
+#include "../../lib/ldso/startup.h"
 extern unsigned char _start[] __attribute__((visibility("hidden")));
 
 static int equal(const char *a, const char *b)
@@ -14,7 +14,7 @@ uint32_t interp_check(const uint32_t *stack, uint64_t finalizer)
 {
     uint32_t argc = stack[0], i, at, phdr = 0, phnum = 0, entry = 0, base = 0;
     uint32_t pagesz = 0, execfn = 0, basepage = 0, phent = 0, bias = UINT32_MAX, launch = 0;
-    uint32_t snapshot = 0;
+    uint32_t snapshot = 0, rootdrive = UINT32_MAX;
     const uint32_t *v = stack + 1;
     int extended;
 
@@ -43,15 +43,17 @@ uint32_t interp_check(const uint32_t *stack, uint64_t finalizer)
         case 7: base = v[1]; break;
         case 9: entry = v[1]; break;
         case 31: execfn = v[1]; break;
-        case 0x5000: basepage = v[1]; break;
-        case 0x5001: if (v[1] >= 26) return 5; break;
-        case 0x5002: bias = v[1]; break;
+        case DL_AT_PTOS_BASEPAGE: basepage = v[1]; break;
+        case DL_AT_PTOS_BOOTDRIVE: if (v[1] >= 26) return 5; break;
+        case DL_AT_PTOS_LOADBIAS: bias = v[1]; break;
+        case DL_AT_PTOS_ROOTDRIVE: rootdrive = v[1]; break;
         case DL_AT_PTOS_LAUNCH: launch = v[1]; break;
         case DL_AT_PTOS_LAUNCH_VECTORS: snapshot = v[1]; break;
         default: return 5;
         }
     }
-    if (i == 16 || bias == UINT32_MAX || pagesz != 4096 || phent != 32 || !phnum || phnum > 128 ||
+    if (i == 16 || bias == UINT32_MAX || rootdrive != 'U' - 'A' ||
+        pagesz != 4096 || phent != 32 || !phnum || phnum > 128 ||
         base < 0xf000000 || base >= 0xfff0000 ||
         (uintptr_t)_start < base || (uintptr_t)_start >= 0xfff0000 ||
         entry < 0x400000 || entry >= 0x800000 || !basepage ||

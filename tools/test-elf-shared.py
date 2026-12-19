@@ -101,7 +101,7 @@ class Image(C.Structure):
 
 class StartInfo(C.Structure):
     _fields_ = [(n, C.c_uint32) for n in ("phdr", "phnum", "entry", "base", "pagesz", "basepage", "bootdrive", "load_bias", "phent")]
-    _fields_ += [("phdr_copy", C.c_void_p), ("launch_path", C.c_char_p)]
+    _fields_ += [("phdr_copy", C.c_void_p), ("launch_path", C.c_char_p), ("rootdrive", C.c_uint32)]
 
 
 class StartVectors(C.Structure):
@@ -682,6 +682,7 @@ class Metadata(unittest.TestCase):
         vectors.entry_type = entry_type
         info = StartInfo(0x400034, 10, 0x401000, 0x800000, 4096, 0x201000, 2, load_bias, 32)
         info.launch_path = launch_path
+        info.rootdrive = ord("U") - ord("A")
         if phdr_copy is not None:
             self.assertEqual(len(phdr_copy), info.phent * info.phnum)
             headers = C.create_string_buffer(phdr_copy)
@@ -736,6 +737,7 @@ class Metadata(unittest.TestCase):
         self.assertEqual(string(aux[31]), filename)
         self.assertEqual(aux[0x5001], 2)
         self.assertEqual(aux[0x5002], info.load_bias)
+        self.assertEqual(aux[0x5007], info.rootdrive)
         if capture:
             launch = aux[0x5003] - base
             self.assertEqual(struct.unpack_from('=III', data, launch), (0, 0x202000, len(env)))

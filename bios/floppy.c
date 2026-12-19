@@ -352,11 +352,11 @@ void flop_hdv_init(void)
 }
 
 /*
- * read boot sector from 'bootdev' into 'dskbufp'
+ * read boot sector from the requested floppy into 'dskbufp'
  */
-WORD flop_boot_read(void)
+WORD flop_boot_read(WORD drive)
 {
-    return flopio(dskbufp,RW_READ,bootdev,1,0,0,1);
+    return flopio(dskbufp,RW_READ,drive,1,0,0,1);
 }
 
 static void flop_add_drive(WORD dev)

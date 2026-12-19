@@ -59,12 +59,12 @@ static void invalid(BINFMT_PARSER *p, ULONG line, const char *message)
     diagnostic(p, line, message);
 }
 
-LONG binfmt_absolute(WORD bootdrive, const char *path, char *result)
+LONG binfmt_absolute(WORD rootdrive, const char *path, char *result)
 {
     ULONG prefix = 0, i, length = strlen(path);
     if (path[0] == '/' || path[0] == '\\') {
-        if (bootdrive < 0 || bootdrive >= 26) return EPLFMT;
-        result[0] = 'A' + bootdrive;
+        if (rootdrive < 0 || rootdrive >= 26) return EPLFMT;
+        result[0] = 'A' + rootdrive;
         result[1] = ':';
         prefix = 2;
     } else if (!length || lower((UBYTE)path[0]) < 'a' || lower((UBYTE)path[0]) > 'z' ||
@@ -77,10 +77,10 @@ LONG binfmt_absolute(WORD bootdrive, const char *path, char *result)
 }
 
 void binfmt_parser_init(BINFMT_PARSER *p, BINFMT_REGISTRY *registry,
-                       WORD bootdrive, BINFMT_DIAGNOSTIC report, void *argument)
+                       WORD rootdrive, BINFMT_DIAGNOSTIC report, void *argument)
 {
     memset(registry, 0, sizeof(*registry));
-    registry->bootdrive = bootdrive;
+    registry->rootdrive = rootdrive;
     memset(p, 0, sizeof(*p));
     p->registry = registry;
     p->diagnostic = report;
@@ -142,7 +142,61 @@ static BOOL number(const char *s, ULONG *out)
     return number_base(s, 10, out);
 }
 
-enum { INI_OTHER = 1, INI_BINFMT, INI_FAT, INI_RAMFS };
+enum { INI_OTHER = 1, INI_BINFMT, INI_FAT, INI_RAMFS, INI_FILESYSTEM };
+
+static BOOL root_uuid(const char *s, UBYTE uuid[16])
+{
+    unsigned i;
+    UBYTE bits = 0;
+
+    if (strlen(s) != 41 || lower(s[0]) != 'u' || lower(s[1]) != 'u' ||
+        lower(s[2]) != 'i' || lower(s[3]) != 'd' || s[4] != ':')
+        return FALSE;
+    s += 5;
+    for (i = 0; i < 16; i++, s += 2) {
+        int hi, lo;
+
+        if ((i == 4 || i == 6 || i == 8 || i == 10) && *s++ != '-')
+            return FALSE;
+        hi = hex((UBYTE)s[0]);
+        lo = hex((UBYTE)s[1]);
+        if (hi < 0 || lo < 0)
+            return FALSE;
+        uuid[i] = (hi << 4) | lo;
+        bits |= uuid[i];
+    }
+    return bits != 0;
+}
+
+static void root_setting(BINFMT_PARSER *p, char *line, ULONG lineno)
+{
+    PTOS_ROOT_CONFIG *root = &p->registry->root;
+    char *value = strchr(line, '='), *key;
+
+    if (value) {
+        *value++ = 0;
+        key = trim(line);
+        value = trim(value);
+        if (equal(key, "fsroot")) {
+            if (!root->specified && root_uuid(value,root->uuid)) {
+                root->specified = TRUE;
+                return;
+            }
+        } else if (equal(key, "root_fallback")) {
+            if (!root->fallback_seen && (equal(value,"boot") || equal(value,"none"))) {
+                root->fallback_seen = TRUE;
+                root->fallback = equal(value,"boot");
+                return;
+            }
+        } else {
+            root->invalid = TRUE;
+            diagnostic(p,lineno,"unknown root filesystem setting");
+            return;
+        }
+    }
+    root->invalid = TRUE;
+    diagnostic(p,lineno,"invalid or duplicate root filesystem setting");
+}
 
 static void filesystem_setting(BINFMT_PARSER *p, char *line, ULONG lineno)
 {
@@ -191,11 +245,23 @@ static void section(BINFMT_PARSER *p, char *s, ULONG line)
     p->section = -1;       /* a bad header never reuses the preceding section */
     p->key_count = 0;
     end = strchr(s, ']');
-    if (!end || *trim(end + 1)) { diagnostic(p, line, "malformed section header"); return; }
+    if (!end || *trim(end + 1)) {
+        p->registry->root.invalid = TRUE;
+        diagnostic(p, line, "malformed section header");
+        return;
+    }
     *end = 0;
     name = trim(s + 1);
     n = strlen(name);
-    if (!n) { diagnostic(p, line, "empty section name"); return; }
+    if (!n) {
+        p->registry->root.invalid = TRUE;
+        diagnostic(p, line, "empty section name");
+        return;
+    }
+    if (equal(name,"filesystem")) {
+        p->section = INI_FILESYSTEM;
+        return;
+    }
     if (equal(name, "fat") || equal(name, "ramfs")) {
         p->section = equal(name, "fat") ? INI_FAT : INI_RAMFS;
         return;
@@ -237,6 +303,7 @@ void binfmt_config_line(BINFMT_PARSER *p, char *line, ULONG length, BOOL overlon
     s = line;
     while (space(*s)) s++;
     if (overlong || has_nul((const UBYTE *)line, length)) {
+        if (p->section == INI_FILESYSTEM || *s == '[') p->registry->root.invalid = TRUE;
         if (*s == '[') { binfmt_config_end(p); p->section = -1; }
         invalid(p, lineno, overlong ? "line too long" : "NUL byte in configuration");
         return;
@@ -245,6 +312,10 @@ void binfmt_config_line(BINFMT_PARSER *p, char *line, ULONG length, BOOL overlon
     if (!*s || *s == ';' || *s == '#') return;
     if (*s == '[') { section(p, s, lineno); return; }
     if (p->section == INI_OTHER) return;
+    if (p->section == INI_FILESYSTEM) {
+        root_setting(p,s,lineno);
+        return;
+    }
     if (p->section == INI_FAT || p->section == INI_RAMFS) {
         filesystem_setting(p, s, lineno);
         return;
@@ -276,7 +347,7 @@ void binfmt_config_line(BINFMT_PARSER *p, char *line, ULONG length, BOOL overlon
         if (!bytes(value, r->mask, &r->mask_length)) invalid(p, lineno, "invalid mask bytes");
     } else if (equal(key, "interpreter")) {
         r->seen |= KEY_INTERPRETER;
-        if (binfmt_absolute(p->registry->bootdrive, value, r->interpreter)) invalid(p, lineno, "interpreter must be a bounded absolute path");
+        if (binfmt_absolute(p->registry->rootdrive, value, r->interpreter)) invalid(p, lineno, "interpreter must be a bounded absolute path");
     } else diagnostic(p, lineno, "unknown handler key");
 }
 
@@ -294,7 +365,7 @@ static LONG shebang(const BINFMT_REGISTRY *r, const UBYTE *data, ULONG length, B
     while (end < n && !space(data[end])) end++;
     if (end == start) return EPLFMT;
     memcpy(path, data + start, end - start); path[end - start] = 0;
-    if (binfmt_absolute(r->bootdrive, path, out->interpreter)) return EPLFMT;
+    if (binfmt_absolute(r->rootdrive, path, out->interpreter)) return EPLFMT;
     while (end < n && space(data[end])) end++;
     while (n > end && space(data[n - 1])) n--;
     out->has_argument = n > end;

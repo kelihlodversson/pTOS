@@ -54,7 +54,7 @@ int gem_launch_child(AESGLOBAL *global, int argc, char **argv, char **envp)
     VERIFY(argc == 2);
     parent = (short)decode(argv[1]+1);
     VERIFY(parent > 0 && environment_hash(envp) == decode(argv[1]+9));
-    VERIFY(mt_shel_read(command,tail,global) == 1 && equal(command,"C:\\APPS\\GEMSHELL.TOS"));
+    VERIFY(mt_shel_read(command,tail,global) == 1 && equal(command,"U:\\APPS\\GEMSHELL.TOS"));
     VERIFY((unsigned char)tail[0] == (argv[1][0] == 'm' ? 126 : 17));
     for (i = 0; i < 17; i++) VERIFY(tail[i+1] == argv[1][i]);
     for (i = 18; i <= (unsigned char)tail[0]; i++) VERIFY(tail[i] == ' ');

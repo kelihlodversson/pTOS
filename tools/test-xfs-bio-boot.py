@@ -68,24 +68,24 @@ def overflow_volumes(work, bits, size):
 
 def append_overflow_partition(disk, work):
     filler, overflow = overflow_volumes(work, 12, 1440 * 1024)
-    # C:, D: and E: precede the extended partition. Fill the other 20
+    # C:, D: and E: precede the extended partition. Fill the other 19
     # disk letters and put the fixture in the first partition beyond Z:.
     sectors = filler.stat().st_size // 512
     stride = sectors + 1
     with disk.open("r+b") as image:
         first = image.seek(0, os.SEEK_END) // 512
         image.seek(446 + 3 * 16)
-        image.write(struct.pack("<4xB3xII", 0x0f, first, 21 * stride))
-        for number in range(21):
+        image.write(struct.pack("<4xB3xII", 0x0f, first, 20 * stride))
+        for number in range(20):
             image.seek((first + number * stride) * 512)
             ebr = bytearray(512)
             struct.pack_into("<4xB3xII", ebr, 446, 0x01, 1, sectors)
-            if number < 20:
+            if number < 19:
                 struct.pack_into("<4xB3xII", ebr, 462, 0x0f,
-                                 (number + 1) * stride, (20 - number) * stride)
+                                 (number + 1) * stride, (19 - number) * stride)
             ebr[510:] = b"\x55\xaa"
             image.write(ebr)
-            if number == 20:
+            if number == 19:
                 offset = image.tell()
                 image.write(overflow.read_bytes())
             else:
@@ -98,7 +98,7 @@ def make_gpt_overflow(work):
     disk = work / "overflow-gpt.img"
     first = 2048
     sectors = filler.stat().st_size // 512
-    count = 22
+    count = 21
     last = first + count * sectors - 1
     entries = bytearray(128 * 128)
     backup = last + len(entries) // 512 + 1
@@ -106,7 +106,7 @@ def make_gpt_overflow(work):
     basic_data = uuid.UUID("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7").bytes_le
     for index in range(count):
         start = first + index * sectors
-        # The first GPT entry is hidden. The next 20 fill the DOS letter map.
+        # The first GPT entry is hidden. The next 19 fill the DOS letter map.
         struct.pack_into("<16s16sQQQ", entries, index * 128, basic_data,
                          uuid.UUID(int=index + 2).bytes_le, start, start + sectors - 1,
                          2 if index == 0 else 0)

@@ -3,6 +3,7 @@
 #include "module.h"
 #include "dlfcn.h"
 #include "runtime.h"
+#include "rootfs.h"
 #include "libdir.h"
 #include <mint/osbind.h>
 
@@ -77,9 +78,11 @@ static int assignment(short device, const char *p, const char *end, char name[NA
 
 static int configured_name(char path[], short device, char name[NAME_BYTES])
 {
-    long fd, n, drive = dl_syscall(0x154, 11, 0x446, 0, 0, 0, 0);
+    long fd, n, drive = ROOTFS_DRIVE;
     char *data;
     int found;
+    if (!rootfs_visible(Dsetdrv(-1)))
+        drive = dl_syscall(0x154, 11, 0x446, 0, 0, 0, 0);
     if (drive < 0 || drive >= 26) return 0;
     path[0] = 'A' + drive;
     fd = Fopen(path, 0x20a0); /* read only, deny writers, close on exec/fork */

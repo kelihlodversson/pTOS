@@ -22,6 +22,33 @@ static int read_byte(const char *path)
     return Fclose(fd) == 0 && ok ? value : -1;
 }
 
+static int root_probe(int marker)
+{
+    char cwd[32], physical[] = "A:/ROOTBOOT.DAT";
+    char boot_file[] = "A:/BOOTONLY.DAT";
+    const char *boot_marker = marker == 'C' ? "V:/PART001/BOOTONLY.DAT" : boot_file;
+    struct stat64 info;
+    long boot = Ssystem(11,0x446,0);
+
+    CHECK(Dgetdrv() == 'U' - 'A');
+    CHECK(boot == 'C' - 'A' || (boot == 'D' - 'A' && marker == 'E'));
+    boot_file[0] += boot;
+    CHECK(read_byte(boot_marker) == 'b');
+    CHECK(stat64(boot_marker,&info) == 0 && info.st_uid == 42);
+    CHECK(read_byte("/ROOTBOOT.DAT") == marker);
+    if (marker == 'b')
+        return 0;
+    CHECK(marker == 'C' || marker == 'D' || marker == 'E');
+    CHECK(read_byte("U:/BOOTONLY.DAT") < 0);
+    physical[0] = marker;
+    CHECK(read_byte(physical) == marker);
+    CHECK(Dsetpath("U:\\SUB/.") == 0);
+    CHECK(Dgetpath(cwd,0) == 0 && !strcmp(cwd,"\\SUB"));
+    CHECK(Dgetpath(cwd,marker - 'A' + 1) == 0 && !cwd[0]);
+    CHECK(read_byte("/ROOTBOOT.DAT") == marker);
+    return 0;
+}
+
 static int rollback_probe(void)
 {
     const char *path = "D:\\ROLLBACK";
@@ -264,10 +291,22 @@ static int probe(void)
 
 int main(int argc, char **argv)
 {
-    int failed;
+    int failed, marker;
 
     if (argc == 2 && !strcmp(argv[1],"ext2-child"))
         return 37;
+    marker = read_byte("U:/ROOTBOOT.DAT");
+    if (marker >= 0) {
+        failed = root_probe(marker);
+        if (failed)
+            puts("Native system root: FAIL");
+        else if (marker == 'b')
+            puts("Native system root: fallback PASS");
+        else
+            printf("Native system root: drive %c PASS\n", marker);
+        Shutdown(0);
+        return failed;
+    }
     failed = probe();
     puts(failed ? "Native ext2: FAIL" : "Native ext2: PASS");
     Shutdown(0);

@@ -10,16 +10,58 @@ executable. There is no shared-library lookup, proc filesystem or runtime API.
 
 Boot configuration
 ------------------
-Read exactly \PTOS.INI from the recorded boot drive, once after the filesystem
-and default environment are ready and before any early console, AUTO or user
-program. A C: boot reads C:\PTOS.INI, a D: boot D:\PTOS.INI. The current drive
-and working directory are not searched. A missing file is normal. An unreadable
-or oversized file produces a diagnostic and installs no configured handlers.
-Shebangs remain available without a configuration file.
+Read exactly \PTOS.INI from the boot volume before selecting the system root
+or starting any console, AUTO or user program. A C: boot reads C:\PTOS.INI,
+a D: boot reads D:\PTOS.INI. On UEFI, a partition identity from the firmware
+boot path can locate either an ordinary boot partition or a dedicated EFI
+System Partition. On an unsigned MBR disk, the firmware partition geometry
+must identify a single volume for automatic startup.
+When boot uses a logical drive, configuration follows its XFS binding.
+The current drive and working directory are not searched. A missing file is
+normal. An unreadable or discarded configuration file stops automatic root
+selection and installs no configured handlers. Shebangs remain available
+without a configuration file.
+
+System root
+-----------
+U: is reserved for the system root and is the initial current drive. With
+no root selection, the normal system disk selected at boot also supplies
+the root. The following section selects a different volume by the ext2
+filesystem UUID or GPT unique partition GUID:
+
+    [filesystem]
+    fsroot = uuid:550e8400-e29b-41d4-a716-446655440000
+    root_fallback = boot
+
+The UUID is in canonical hexadecimal form. It can identify a partition
+with or without an ordinary drive letter. The volume's ordinary letter
+remains available where assigned, with a current directory independent of
+U:. When V: is enabled, it lists a dedicated EFI partition identified by
+the firmware via its PARTnnn alias.
+Choose a different drive letter for any virtio-9p configuration that used U:.
+
+The welcome screen lists the drives eligible for the system root override.
+Press an offered letter to use that volume for this boot in place of fsroot.
+The override leaves the boot volume and the source of PTOS.INI unchanged.
+U: and V: are reserved and cannot be selected. The pt/login profile keeps
+root selection under the administrator's boot configuration.
+
+Malformed section headers, invalid or duplicate root settings, and
+ambiguous UUIDs stop automatic startup. A missing or unmountable configured
+root stops startup unless root_fallback is set to boot. That choice uses
+the boot volume identified above. The default is none. A login profile
+also checks that the selected root is ext2 and that its root directory is
+owned by root and protected from other writers.
+
+AUTO, the desktop, the shell, interpreter paths and system libraries are
+loaded from U:. The BIOS boot drive number remains available to applications
+that use _bootdev. If the EFI System Partition has a private BIO device
+number, _bootdev retains the compatible BIOS drive number.
 
 The native m68k regression disks and MMU ROM archives include BIN/para.tos
-and a root PTOS.INI. Install these on the boot drive. If PTOS.INI already
-exists, add the supplied [binfmt.tos68k] section to that configuration. The interpreter is built from the pinned ParaTOS
+and a root PTOS.INI. Install BIN/para.tos on the system root and PTOS.INI
+on the boot volume. If PTOS.INI already exists, add the supplied
+[binfmt.tos68k] section to that configuration. The interpreter is built from the pinned ParaTOS
 checkout and executes 601A programs in userspace.
 
 Example:
@@ -50,8 +92,8 @@ digits, underscores and hyphens. Keys:
     mask          optional hex bytes, same length as magic; default all FF
     interpreter   required absolute interpreter pathname
 
-A root-relative interpreter (/BIN/EMU.TOS or \BIN\EMU.TOS) is rooted on the
-boot drive. An explicit drive-qualified absolute path (D:/BIN/EMU.TOS) is
+A root-relative interpreter (/BIN/EMU.TOS or \BIN\EMU.TOS) is rooted on
+U:. An explicit drive-qualified absolute path (D:/BIN/EMU.TOS) is
 accepted. Relative paths, including drive-relative D:EMU.TOS, are rejected.
 Normalize only separators at the filesystem boundary; do not search PATH.
 

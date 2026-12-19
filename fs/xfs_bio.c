@@ -143,6 +143,19 @@ LONG xfs_bio_check_media(WORD drive)
     return check_media(&devices[drive].di);
 }
 
+#if CONF_WITH_GPT_SUPPORT
+BOOL xfs_bio_mounted_guid_matches(WORD drive, const UBYTE guid[16])
+{
+    const BIO_DEVICE *dev;
+
+    if (drive < 0 || drive >= XFS_BIO_DEVICE_COUNT)
+        return FALSE;
+    dev = &devices[drive];
+    return dev->acquired && !dev->reserved && dev->di.valid &&
+           !memcmp(dev->volume.guid,guid,16);
+}
+#endif
+
 BOOL xfs_bio_media_invalidated(WORD drive)
 {
     const BIO_DEVICE *dev;
