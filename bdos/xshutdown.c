@@ -15,6 +15,9 @@
  */
 
 #include "emutos.h"
+#if CONF_WITH_EXT2
+#include "ext2_xfs.h"
+#endif
 #include "fs.h"
 #include "process_files.h"
 #include "gemerror.h"
@@ -24,6 +27,7 @@
 #include "string.h"
 #include "ksched.h"
 #include "kproc.h"
+#include "xfs_namespace.h"
 
 /* set when a Shutdown() has started; a second one is refused */
 static BOOL shutting_down;
@@ -121,9 +125,14 @@ long xshutdown(LONG mode)
 #if CONF_WITH_MMAP
     kproc_shutdown_file_mappings();
 #endif
+    xfs_shutdown_cwds();
     (void)DISK_CALL((ofd_reap(), E_OK));
     {
         LONG rc = fs_sync();
+#if CONF_WITH_EXT2
+        if (!rc)
+            rc = ext2_shutdown();
+#endif
         if (rc < 0)
             kprintf("Shutdown: filesystem writeback error %ld\n", (long)rc);
     }

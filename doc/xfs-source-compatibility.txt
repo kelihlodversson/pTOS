@@ -175,6 +175,9 @@ independent cursor at the saved directory slot. Media retirement detaches
 the old cookies before the next mount may acquire the device. Their
 owners can still close them. All kernels mount FAT volumes through XFS.
 
+The optional ext2 provider uses the same mounted namespace and BIO services.
+See doc/ext2.txt for supported formats, operations and native image tests.
+
 Paths and drive aliases
 -----------------------
 

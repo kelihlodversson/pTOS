@@ -2420,6 +2420,13 @@ ACCPROBE.ACC: $(LIBCMINI_CRT0) obj/arm_acc_probe.o $(LIBCMINI_LIB)
 arm-acc-probe: ACCPROBE.ACC
 endif
 
+
+obj/ext2_probe.o: tests/ext2/ext2_probe.c $(AUTOCONF_H) | obj
+	$(TEST_CC) $(TEST_CFLAGS) $(DEPFLAGS) -c $< -o $@
+
+obj/ext2-probe.prg: $(TEST_STARTUP) obj/ext2_probe.o $(LIBCMINI_LIB)
+	$(TEST_LD) $(TEST_LDFLAGS) $(TEST_STARTUP) obj/ext2_probe.o $(LIBCMINI_LIB) $(TEST_LIBS) -o $@
+
 else # !CONF_WITH_REGRESSION_TESTS
 
 .PHONY: test-hd test-dir

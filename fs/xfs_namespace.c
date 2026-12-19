@@ -15,6 +15,9 @@
 #include "fpipe.h"
 #include "fs.h"
 #include "mint_fat.h"
+#if CONF_WITH_EXT2
+#include "ext2_xfs.h"
+#endif
 #include "xfs_bio_disk.h"
 #include "gemerror.h"
 #include "biosbind.h"
@@ -81,12 +84,27 @@ static BOOL valid_alias(WORD alias)
     return alias >= 0 && alias < BLKDEVNUM;
 }
 
+const struct ptos_xfs_mount *xfs_block_mount(WORD device)
+{
+#if CONF_WITH_EXT2
+    /* A rescan can change the partition type before the old driver has
+     * released its BIO acquisition. Retire that driver before dispatch. */
+    if (xfs_bio_media_invalidated(device))
+        xfs_retire_block_mounts(device);
+    if (ext2_partition(device))
+        return ext2_mount();
+#else
+    UNUSED(device);
+#endif
+    return mint_fat_mount();
+}
+
 static XFS_ALIAS xfs_alias(WORD alias)
 {
     XFS_ALIAS binding = xfs_aliases[alias];
 
     if (!binding.mount && (drvbits & (1UL << alias))) {
-        binding.mount = mint_fat_mount();
+        binding.mount = xfs_block_mount(alias);
         binding.device = alias;
     }
     return binding;
@@ -145,6 +163,9 @@ LONG xfs_sync_providers(void)
 
     /* BIOS drives can use FAT without an explicit alias registration. */
     xfs_register_sync_driver(mint_fat_mount()->driver);
+#if CONF_WITH_EXT2
+    xfs_register_sync_driver(ext2_mount()->driver);
+#endif
     for (driver = sync_drivers; driver; driver = driver->next) {
         LONG rc = xfs_sync_driver(driver);
         if (first == E_OK && rc < 0)
@@ -258,6 +279,10 @@ static const struct ptos_xfs_mount *xfs_node_mount(const XFS_DIRREF *parent,
     fat = mint_fat_mount();
     if (target->fs == fat->driver && target->dev < XFS_BIO_DEVICE_COUNT)
         return fat;
+#if CONF_WITH_EXT2
+    if (target->fs == ext2_mount()->driver && target->dev < XFS_BIO_DEVICE_COUNT)
+        return ext2_mount();
+#endif
     for (alias = 0; alias < BLKDEVNUM; alias++) {
         const XFS_ALIAS *binding = &xfs_aliases[alias];
 
@@ -431,6 +456,10 @@ static const XFS_DIRTBL_ENTRY *xfs_cwd_entry(PD *process, WORD drive)
  * tail. The disk-error boundary retires all CWDs on the physical drive. */
 static LONG xfs_check_cwd(const XFS_DIRREF *directory)
 {
+#if CONF_WITH_EXT2
+    if (directory->mount == ext2_mount())
+        return ext2_media_status(ptos_xfs_dir_cookie(directory));
+#endif
     return directory->mount == mint_fat_mount() ?
            mint_fat_check(ptos_xfs_dir_cookie(directory)) : E_OK;
 }
@@ -1562,6 +1591,42 @@ static LONG xfs_try_rename_target(const char *path, XFS_RESOLVED *target,
     return XFS_TRY(xfs_resolve_path(run, path, XFS_PARENT_PATH, FALSE, target), failure);
 }
 
+static LONG hardlink_node(XFS_RESOLVED *from, XFS_RESOLVED *to)
+{
+    fcookie *source = ptos_xfs_dir_cookie(&from->directory);
+    fcookie *dest = ptos_xfs_dir_cookie(&to->directory);
+    long rc;
+
+    if (!from->name[0] || !to->name[0])
+        return EACCDN;
+    if (source->fs != dest->fs || source->dev != dest->dev)
+        return ENSAME;
+    if (!source->fs->hardlink)
+        return EINVFN;
+    rc = xfs_access(&to->directory,XFS_ACCESS_WRITE | XFS_ACCESS_EXEC);
+    if (rc < 0)
+        return rc;
+    rc = source->fs->hardlink(source,from->name,dest,to->name);
+    return rc < INT32_MIN || rc > INT32_MAX ? EOVERFLOW : (LONG)rc;
+}
+
+LONG xfs_do_hardlink(const char *source, const char *dest)
+{
+    XFS_RESOLVED from = {0}, to = {0};
+    LONG rc = xfs_resolve_path(run,source,XFS_PARENT_PATH,FALSE,&from);
+
+    if (rc < 0)
+        return rc;
+    rc = XFS_GUARD(xfs_try_rename_target(dest,&to,&_xfs_failure),xfs_release_path(&from));
+    if (rc >= 0) {
+        rc = XFS_GUARD(XFS_TRY(hardlink_node(&from,&to),&_xfs_failure),
+                       xfs_release_path(&from); xfs_release_path(&to));
+        xfs_release_path(&to);
+    }
+    xfs_release_path(&from);
+    return rc;
+}
+
 LONG xfs_do_rename(const char *p1, const char *p2)
 {
     XFS_RESOLVED old = {0}, new = {0};
@@ -1725,9 +1790,18 @@ void xfs_proc_exit(PD *r)
     for (i = 0; i < NUMCURDIR; i++) xfs_dirtbl_release(slots[i]);
 }
 
-void xfs_invalidate_fat_drive(WORD drive)
+void xfs_shutdown_cwds(void)
 {
-    const struct ptos_xfs_mount *fat = mint_fat_mount();
+    WORD i;
+
+    /* No process can install another current directory after shutdown admission. */
+    for (i = 1; i < XFS_MAX_CWD; i++)
+        if (xfs_dirtbl[i].cwd.mount)
+            xfs_invalidate_cwd(&xfs_dirtbl[i]);
+}
+
+void xfs_invalidate_block_drive(const struct ptos_xfs_mount *mount, WORD drive)
+{
     ULONG i;
     for (i = 1; i < XFS_MAX_CWD; i++) {
         XFS_DIRTBL_ENTRY *entry = &xfs_dirtbl[i];
@@ -1735,9 +1809,9 @@ void xfs_invalidate_fat_drive(WORD drive)
 
         if (!entry->cwd.mount)
             continue;
-        binding = xfs_alias(entry->drive);
-        if ((binding.mount == fat && binding.device == drive) ||
-            (entry->cwd.mount == fat && ptos_xfs_dir_cookie(&entry->cwd)->dev == drive))
+        binding = xfs_aliases[entry->drive];
+        if ((binding.mount == mount && binding.device == drive) ||
+            (entry->cwd.mount == mount && ptos_xfs_dir_cookie(&entry->cwd)->dev == drive))
             xfs_invalidate_cwd(entry);
     }
 #if CONF_WITH_VOLUMEFS
@@ -1745,6 +1819,20 @@ void xfs_invalidate_fat_drive(WORD drive)
 #endif
 }
 
+
+void xfs_invalidate_fat_drive(WORD drive)
+{
+    xfs_invalidate_block_drive(mint_fat_mount(),drive);
+}
+
+void xfs_retire_block_mounts(WORD drive)
+{
+#if CONF_WITH_EXT2
+    ext2_retire(drive);
+#endif
+    mint_fat_retire(drive);
+    xfs_invalidate_fat_drive(drive);
+}
 
 /* ------------------------------------------------------------------ */
 /* handle-based dispatch (Fread/Fwrite/Fclose)                        */
@@ -1829,11 +1917,6 @@ typedef struct {
     LONG deferred;
 } DENT_STREAM;
 
-static LONG directory_media_status(const XFS_DIRREF *dir)
-{
-    return dir->mount == mint_fat_mount() ? mint_fat_check(ptos_xfs_dir_cookie(dir)) : E_OK;
-}
-
 static long _cdecl dirfd_close(FILEPTR *fp, int pid)
 {
     DENT_STREAM *stream = (DENT_STREAM *)fp->devinfo;
@@ -1856,7 +1939,7 @@ static long _cdecl dirfd_seek(FILEPTR *fp, long offset, int whence)
         return EINVAL;
     rc = process_files_change_admission(run);
     if (rc < 0) return rc;
-    rc = directory_media_status(&stream->dir);
+    rc = xfs_check_cwd(&stream->dir);
     if (!rc) rc = xfs_rewinddir(&stream->dir);
     if (!rc) {
         if (stream->pending)
@@ -1909,7 +1992,7 @@ LONG xfs_fork_directory(const FS_HANDLE *handle, KPROC *target, FS_FILE_REFERENC
     copy->eof = source->eof;
     copy->indexed = source->indexed;
     copy->deferred = source->deferred;
-    if (!rc) rc = XFS_TRY(directory_media_status(&source->dir), &failure);
+    if (!rc) rc = XFS_TRY(xfs_check_cwd(&source->dir), &failure);
     original->io_busy = handle->slot->f_io_busy = FALSE;
     if (!rc && !kproc_live_pd(target))
         rc = EACCDN;
@@ -1972,7 +2055,7 @@ static LONG open_dir_fd(const char *path, UWORD mode, LONG max_fd)
 
 static LONG dirfd_record(DENT_STREAM *stream, ULONG flags)
 {
-    LONG rc = directory_media_status(&stream->dir);
+    LONG rc = xfs_check_cwd(&stream->dir);
     if (rc < 0 || stream->eof) return rc;
     rc = next_dent(&stream->dir, &stream->pending, stream->indexed, flags, flags >> 16);
     if (rc == ENMFIL) {
@@ -1980,7 +2063,7 @@ static LONG dirfd_record(DENT_STREAM *stream, ULONG flags)
         return 0;
     }
     if (rc > 0) {
-        LONG status = directory_media_status(&stream->dir);
+        LONG status = xfs_check_cwd(&stream->dir);
         if (status < 0) return status;
     }
     return rc;
@@ -2072,7 +2155,7 @@ static LONG stat_description(XFS_FILE *file, GEMDOS_STAT64 *out)
 {
     if (file->fp.dev == &dirfd_device) {
         DENT_STREAM *stream = (DENT_STREAM *)file->fp.devinfo;
-        LONG rc = directory_media_status(&stream->dir);
+        LONG rc = xfs_check_cwd(&stream->dir);
         return rc < 0 ? rc : xfs_stat_node(&stream->dir, out);
     }
     return xfs_file_stat64(file, out);

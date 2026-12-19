@@ -260,6 +260,11 @@ LONG gemdos_stat64(WORD fn, const void *frame)
 }
 
 
+static LONG change_link(WORD fn, const char *target, const char *path)
+{
+    return fn == GEMDOS_FLINK ? xfs_do_hardlink(target,path) : xfs_do_symlink(target,path);
+}
+
 LONG gemdos_symlink_call(WORD fn, const void *frame)
 {
     DISK_ERROR disk = {0};
@@ -287,7 +292,7 @@ LONG gemdos_symlink_call(WORD fn, const void *frame)
             rc = process_files_search_begin(run, &op);
         if (!rc)
             rc = DISK_CALL_ERROR(read ? xfs_do_readlink(path, target, capacity)
-                                      : xfs_do_symlink(target, path), &disk);
+                                      : change_link(fn, target, path), &disk);
         if (!rc && read && !write_output(&out, target, strlen(target) + 1))
             rc = EIMBA;
     }

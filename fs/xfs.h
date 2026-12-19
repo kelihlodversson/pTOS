@@ -49,7 +49,8 @@ static inline UWORD xfs_mint_mode(UWORD mode)
 #define PTOS_XFS_POSIX_XATTR_MODE      0x0400 /* getxattr returns POSIX file types. */
 #define PTOS_XFS_MODE_PERMISSIONS     0x0800 /* Provider reports authoritative Unix ownership and modes. */
 #define PTOS_XFS_FIXED_MODE           0x1000 /* Ownership and mode come from mount-wide defaults. */
-#define PTOS_XFS_EXT_FLAGS            0x1fff
+#define PTOS_XFS_STAT64_IDS           0x2000 /* Authorize using the provider's full-width IDs. */
+#define PTOS_XFS_EXT_FLAGS            0x3fff
 
 #define XFS_ACCESS_EXEC    1
 #define XFS_ACCESS_WRITE   2
@@ -128,6 +129,8 @@ LONG xfs_register_drive(WORD drive, const struct ptos_xfs_mount *mount);
 LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD device);
 LONG xfs_alias_drive(WORD alias, WORD source);
 LONG xfs_unbind_drive(WORD alias);
+const struct ptos_xfs_mount *xfs_block_mount(WORD device);
+void xfs_invalidate_block_drive(const struct ptos_xfs_mount *mount, WORD drive);
 void xfs_register_sync_driver(FILESYS *driver);
 LONG xfs_sync_driver(FILESYS *driver);
 UWORD xfs_flags(const struct ptos_xfs_mount *);
@@ -145,6 +148,7 @@ LONG xfs_opendir(XFS_DIRREF *, WORD);
 LONG xfs_next_entry(XFS_DIRREF *, char *, int, fcookie *);
 LONG xfs_entry_attributes(fcookie *, XATTR *);
 LONG xfs_do_stat64(const char *, BOOL, GEMDOS_STAT64 *);
+LONG xfs_do_hardlink(const char *, const char *);
 LONG xfs_do_symlink(const char *, const char *);
 LONG xfs_do_readlink(const char *, char *, WORD);
 LONG xfs_fd_stat64(LONG, GEMDOS_STAT64 *);

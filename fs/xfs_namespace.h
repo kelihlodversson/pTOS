@@ -74,6 +74,7 @@ LONG xfs_handle_datime(const struct fs_handle *handle, UWORD *time, UWORD *date,
  * owned, so they don't leak.
  */
 void xfs_proc_exit(PD *r);
+void xfs_shutdown_cwds(void);
 
 /* Transactional inheritance: acquire all slots before publishing child CWD.
  * No driver callbacks or allocations. Failure leaves the child unchanged. */
@@ -84,6 +85,7 @@ LONG xfs_cwd_inherit(PD *child, PD *parent);
 /* Media change: invalidate durable FAT cookies before freeing their DND tree.
  * Referenced table slots remain reserved tombstones until their owners drop. */
 void xfs_invalidate_fat_drive(WORD drive);
+void xfs_retire_block_mounts(WORD drive);
 
 /* GEMDOS entry points for configurations with XFS enabled. */
 LONG xfs_dreadents(LONG, uintptr_t, ULONG, ULONG);

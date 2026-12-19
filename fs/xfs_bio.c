@@ -143,6 +143,16 @@ LONG xfs_bio_check_media(WORD drive)
     return check_media(&devices[drive].di);
 }
 
+BOOL xfs_bio_media_invalidated(WORD drive)
+{
+    const BIO_DEVICE *dev;
+
+    if (drive < 0 || drive >= XFS_BIO_DEVICE_COUNT)
+        return FALSE;
+    dev = &devices[drive];
+    return dev->acquired && !dev->reserved && !dev->di.valid && !dev->closing;
+}
+
 BIO_CALLBACK(long, disk_transfer, (DI *di, ushort write, void *p, ulong size, ulong sector))
 {
     BIO_DEVICE *dev = (BIO_DEVICE *)di;

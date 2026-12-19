@@ -15,6 +15,14 @@ config CONF_WITH_XFS_BIO
 	  storage is allocated on demand. A mounted device owns its physical
 	  partition until its dirty data and resident references are released.
 
+config CONF_WITH_EXT2
+	bool
+	default y
+	depends on CONF_WITH_XFS_BIO
+	help
+	  Mount ext2 partitions through XFS using the shared block cache.
+	  Supports long names, file and directory mutations and links.
+
 config CONF_WITH_VOLUMEFS
 	bool "Volume directory on V:"
 	default y

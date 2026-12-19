@@ -32,10 +32,6 @@
 /* pTOS port of sys/fatfs.c at FreeMiNT
  * 6f27d043a6940e0cc5d830a74856bb51c2c373f1. */
 #include "mint_fat_port.h"
-#if CONF_WITH_PT_LOGIN
-#include "blkdev.h"
-#endif
-
 static PTOS_FS_DEFAULTS fat_defaults;
 
 /*
@@ -4127,25 +4123,9 @@ fatfs_getxattr (fcookie *fc, XATTR *xattr)
     }
 
 #if CONF_WITH_PT_LOGIN
-    /* The boot volume holds the login binary, its libraries and credentials.
-     * Authorize by the directory entry, so case and FAT aliases agree. */
-    if (c->dev == DEFAULT_BOOTDEV) {
-        xattr->uid = xattr->gid = 0;
-        if (c->info.attr & FA_DIR) {
-            BOOL etc = c->dir == RCOOKIE(c->dev)->stcl &&
-                       !memcmp(c->info.name, "ETC        ", 11);
-            xattr->mode = S_IFDIR | (etc ? 0700 : 0755);
-        } else {
-            /* The kernel opens the ELF interpreter with execute access. */
-            BOOL executable = is_exec(c->info.name + 8) ||
-                              !memcmp(c->info.name, "LD      SO ", 11);
-            xattr->mode = S_IFREG | (executable ? 0755 : 0644);
-        }
-    } else if (!fat_defaults.present) {
-        /* The login profile enables mode checks for FAT. Unconfigured data
-         * volumes keep the shared access of ordinary GEMDOS FAT mounts. */
+    /* Unconfigured FAT data volumes keep ordinary shared access. */
+    if (!fat_defaults.present)
         xattr->mode |= S_IWGRP | S_IWOTH;
-    }
 #endif
     if (c->info.attr & FA_RDONLY)
     {
@@ -5481,7 +5461,7 @@ fatfs_open (FILEPTR *f)
     FILE *ptr;
 
     REQUIRE_MEDIA(&f->fc);
-    if (c->open && denyshare (c->open, f))
+    if (c->open && xfs_deny_share(c->open,f))
     {
         return EACCES;
     }

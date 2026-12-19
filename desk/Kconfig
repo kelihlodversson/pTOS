@@ -126,10 +126,10 @@ config CONF_EXTERNAL_DESK
 config CONF_WITH_PT_LOGIN
 	bool "Require pt/login before starting EmuDesk"
 	depends on CONF_EXTERNAL_DESK && CONF_WITH_GEMDOS_SHUTDOWN
-	depends on CONF_WITH_BINFMT && CONF_WITH_XFS_BIO
+	depends on CONF_WITH_BINFMT && CONF_WITH_EXT2
 	depends on !CONF_WITH_XHDI && !CONF_WITH_SCSI_DRIVER
 	help
-	  Start LOGIN.APP from the boot FAT volume and start EmuDesk only
+	  Start LOGIN.APP from the ext2 system volume and start EmuDesk only
 	  after authentication. See doc/pt-login.txt for boot media and
 	  account provisioning.
 

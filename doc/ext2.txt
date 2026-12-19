@@ -1,0 +1,65 @@
+Native ext2 filesystems
+======================
+
+The built-in ext2 driver uses the shared XFS namespace and BIO block
+cache on all architectures.
+
+ptOS discovers ext2 on MBR Linux filesystem partitions (type 0x83), Atari
+LNX partitions and Linux filesystem GUID partitions when GPT is enabled.
+Use its drive letter or the volume label under V: when VolumeFS is enabled.
+The volume may have ext2 revision 0 or 1, 1, 2 or 4 KiB blocks and 128-byte
+or larger power-of-two inodes that fit in a block. The filesystem block
+size must be at least the disk's sector size.
+
+Supported operations include reading and writing regular files, sparse
+files, truncation through Fcntl with FTRUNCATE, directory creation, removal
+and rename, hard links through Flink and symbolic links through Fsymlink
+and Freadlink. Unix ownership, permission bits and modification times are
+available through the common GEMDOS metadata calls. Files with direct or
+up to three levels of indirect blocks are supported. GEMDOS file offsets
+and writable file sizes have a signed 32-bit limit. Fstat64 can report
+larger files on disk. The native driver also serves the executable loader
+and positional reads for private file mappings.
+
+Names and lookups are case-sensitive. Native directory handles return the
+full name and a four-byte inode number shared by every hard link. In legacy
+DOS searches and short-mode listings, only names already usable as uppercase
+8.3 aliases are exposed, together with the dot entries where applicable.
+No alias is generated for a long or mixed-case name.
+
+Ext2 is unjournaled. Discovery and read-only access leave the disk untouched
+until a file is opened for writing or a filesystem change is requested.
+The superblock is marked dirty before the first write. Sync and Fsync
+write back inode and block metadata. An orderly shutdown marks the volume
+clean after the writeback succeeds.
+A dirty filesystem or one declaring unknown read-only-compatible features
+is mounted read-only. Filesystems with a journal or incompatible layout
+features such as extents, 64-bit descriptors or metadata checksums are
+rejected if their layout is unsupported. Run Linux e2fsck on a dirty or
+reported-damaged volume before returning it to write service. A removed
+volume's open files and directory handles cannot address its replacement.
+
+The GEMDOS interface exposes Unix mode bits, not an extended-attribute or
+POSIX ACL API. Existing extended attributes are preserved when ordinary
+inode fields are updated. The driver handles releasing the classic shared
+external xattr block on deletion. Special inodes can be listed and queried,
+but the driver does not activate on-disk device nodes or FIFOs.
+
+Source and verification
+-----------------------
+
+The driver in fs/ext2_* adapts FreeMiNT's GPL-2.0-or-later ext2 driver at
+6f27d043a6940e0cc5d830a74856bb51c2c373f1 (sys/xfs/ext2fs). The port replaces
+the module startup and MiNT kernel services with the ptOS XFS and BIO
+interfaces. It uses fixed-width little-endian disk formats, validates
+superblocks and group descriptors, and owns cache references across
+mounts, directory iterators and open files. The portable block and inode
+allocation paths, indirect block truncation and clean shutdown are tested
+against e2fsprogs.
+
+Build a native kernel with CONF_WITH_SHUTDOWN and CONF_WITH_REGRESSION_TESTS,
+then build obj/ext2-probe.prg. Run the independent
+image test with tools/test-ext2-boot.py TARGET KERNEL obj/ext2-probe.prg.
+Use TARGET arm, m68k or x32 for QEMU, or hatari with a Falcon 68040 ROM.
+The test uses mke2fs, debugfs and e2fsck from the host, plus mtools and
+mkfs.fat for the boot volume. Pass --rev0 for an additional revision 0 case.

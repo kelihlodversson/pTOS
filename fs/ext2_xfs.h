@@ -1,0 +1,39 @@
+/*
+ * Filename:     ext2sys.h
+ * Project:      ext2 file system driver for MiNT
+ *
+ * Note:         Please send suggestions, patches or bug reports to
+ *               the MiNT mailing list <freemint-discuss@lists.sourceforge.net>
+ *
+ * Copying:      Copyright 1999 Frank Naumann (fnaumann@freemint.de)
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2, or (at your option)
+ * any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ */
+
+# ifndef _ext2sys_h
+# define _ext2sys_h
+
+#include "portab.h"
+#include "ptos_xfs.h"
+extern FILESYS ext2_filesys;
+
+
+const struct ptos_xfs_mount *ext2_mount(void);
+BOOL ext2_partition(WORD drive);
+LONG ext2_media_status(const fcookie *cookie);
+void ext2_retire(WORD dev);
+LONG ext2_shutdown(void);
+
+# endif /* _ext2sys_h */

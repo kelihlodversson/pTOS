@@ -1,5 +1,10 @@
 # Hosted fixtures can omit the executable-replacement backend when they
 # compile only part of the production kernel to exercise another service.
+# Their filesystem fixtures supply mock providers instead of the ext2 driver.
+config CONF_WITH_EXT2
+    bool
+    default n
+
 source "Kconfig"
 
 config CONF_WITH_EXEC_REPLACE

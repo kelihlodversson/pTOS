@@ -16,6 +16,7 @@
 #include "disk.h"
 #include "gemerror.h"
 #include "kprint.h"
+#include "kowner.h"
 #include "string.h"
 #include "endian.h"
 #include "mfp.h"
@@ -23,7 +24,7 @@
 #include "virtio.h"
 #include "virtio_blk.h"
 
-#define VIRTIO_BLK_TIMEOUT_MSEC   1000UL
+#define VIRTIO_BLK_TIMEOUT_MSEC   5000UL
 #define VIRTIO_BLK_TIMEOUT_TICKS  ((VIRTIO_BLK_TIMEOUT_MSEC*CLOCKS_PER_SEC+999)/1000)
 
 #if defined(MACHINE_VIRT_ARM)
@@ -41,6 +42,7 @@
 #endif
 
 #define VIRTIO_BLK_DEVICE_ID  2
+#define VIRTIO_BLK_F_RO       (1UL << 5)
 
 #define VIRTIO_BLK_T_IN   0UL
 #define VIRTIO_BLK_T_OUT  1UL
@@ -78,6 +80,7 @@ static VIRTIO_BLK_STATUS_SLOT virtio_blk_status[DEVICES_PER_BUS] __attribute__((
  * so the queue's state is no longer trustworthy.  Refuse further I/O on
  * that unit rather than keep sharing it. */
 static BOOL virtio_blk_failed[DEVICES_PER_BUS];
+static BOOL virtio_blk_readonly[DEVICES_PER_BUS];
 
 static ULONG virtio_blk_read_capacity(ULONG base)
 {
@@ -192,6 +195,8 @@ void virtio_blk_init(void)
 
         virtio_blk_capacity[virtio_blk_count] = virtio_blk_read_capacity(base);
         virtio_blk_failed[virtio_blk_count] = FALSE;
+        virtio_blk_readonly[virtio_blk_count] =
+            (virtio_features_low(&virtio_blk_dev[virtio_blk_count]) & VIRTIO_BLK_F_RO) != 0;
         virtio_blk_connect_irq(slot, virtio_blk_count);
 
         KDEBUG(("virtio_blk_init: unit %d at slot %d (base 0x%08lx, %lu sectors)\n",
@@ -249,6 +254,9 @@ LONG virtio_blk_rw(WORD rw, LONG sector, WORD count, UBYTE *buf, WORD dev)
     if (virtio_blk_failed[dev])
         return EDRVNR;
 
+    if ((rw & RW_RW) && virtio_blk_readonly[dev])
+        return EWRPRO;
+
     hdr = &virtio_blk_hdr[dev];
     status = &virtio_blk_status[dev].value;
 
@@ -295,19 +303,27 @@ LONG virtio_blk_rw(WORD rw, LONG sector, WORD count, UBYTE *buf, WORD dev)
              * wait with a timeout (see e.g. bios/sd.c's SD_READ_TIMEOUT_TICKS
              * idiom) rather than looping forever; a misrouted interrupt or an
              * unresponsive device must not hang the BIOS permanently. */
-            LONG timeout = hz_200 + VIRTIO_BLK_TIMEOUT_TICKS;
+            ULONG start = (ULONG)hz_200;
 
             while (!virtio_blk_dev[dev].done)
             {
-                if (hz_200 >= timeout)
+                if ((ULONG)hz_200 - start >= VIRTIO_BLK_TIMEOUT_TICKS)
                 {
+                    uintptr_t saved = kowner_irq_save();
+                    /* Check the used ring before retiring a device. A pending
+                     * or coalesced interrupt can lag behind completion. */
+                    virtio_poll(&virtio_blk_dev[dev]);
+                    kowner_irq_restore(saved);
+                    if (virtio_blk_dev[dev].done)
+                        break;
                     /* The request stays in flight: the device may still
                      * complete it later, into a buffer the caller is free
                      * to reuse from here on.  Latch the unit as failed so
                      * nothing else queues work on it. */
                     virtio_blk_failed[dev] = TRUE;
                     ret = (rw & RW_RW) ? EWRITF : EREADF;
-                    KDEBUG(("virtio_blk_rw: unit %d timed out\n", dev));
+                    KINFO(("virtio-blk unit %d timed out at sector %lu\n", dev,
+                           (unsigned long)((ULONG)sector + i)));
                     return ret;
                 }
 #if ARCH_ARM

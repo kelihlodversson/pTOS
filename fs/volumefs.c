@@ -66,7 +66,7 @@ LONG volumefs_open_mount(UWORD volume, ULONG generation, XFS_DIRREF *dir)
     if (!volumefs_mount_live(volume,generation)) return E_CHNG;
 #if XFS_BIO_PARTITION_SLOTS
     if (volume <= XFS_BIO_DEVICE_COUNT) {
-        LONG rc = xfs_root(mint_fat_mount(),volume - 1,dir);
+        LONG rc = xfs_root(xfs_block_mount(volume - 1),volume - 1,dir);
 
         if (!rc && !volumefs_mount_live(volume,generation)) {
             xfs_release_directory(dir);
@@ -188,7 +188,7 @@ static void volume_label(WORD device, VOLUME_ENTRY *entry)
 
         entry->generation = xfs_bio_partition_generation(device);
         if (!entry->generation) return;
-        rc = xfs_mount_label(mint_fat_mount(),device,raw,sizeof(raw),&mounted);
+        rc = xfs_mount_label(xfs_block_mount(device),device,raw,sizeof(raw),&mounted);
         if (!mounted || !volumefs_mount_live(device + 1,entry->generation)) return;
 #else
         return;

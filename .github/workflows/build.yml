@@ -191,6 +191,27 @@ jobs:
           make -C freemint-boot-rom -j2 COUNTRY=us UNIQUE=us
           python3 tools/test-xfs-bio-boot.py m68k "$work/ptos.elf" --freemint "$work/MINT000.PRG" "$work/INIT.TOS" freemint-boot-rom/ptos256us.img
 
+      - name: Exercise read-write ext2 through GEMDOS and check disk consistency
+        env:
+          TARGET: ${{ matrix.target }}
+          KERNEL: ${{ matrix.kernel }}
+        run: |
+          CONFIG_= python3 - <<'PYCONFIG'
+          import kconfiglib
+          conf = kconfiglib.Kconfig()
+          conf.load_config()
+          assert conf.syms["CONF_WITH_EXT2"].str_value == "y"
+          for option in ("CONF_WITH_SHUTDOWN", "CONF_WITH_REGRESSION_TESTS"):
+              conf.syms[option].set_value("y")
+              assert conf.syms[option].str_value == "y", option
+          for option in ("CONF_WITH_XFS_BIO_TEST", "CONF_WITH_XFS_TEST", "CONF_WITH_X86_64_MEMTEST"):
+              if option in conf.syms:
+                  conf.syms[option].set_value("n")
+          conf.write_config()
+          PYCONFIG
+          make -j2 all obj/ext2-probe.prg
+          python3 tools/test-ext2-boot.py "$TARGET" "$KERNEL" obj/ext2-probe.prg --rev0
+
   # Temporary: pin the build matrix until Ubuntu 26.04 compatibility is validated.
   elf-shared-core:
     name: x32 ELF shared-library metadata
@@ -810,8 +831,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {cpu: '68030', config: falcon-aspace}
-          - {cpu: '68040', config: falcon-aspace040}
+          - {cpu: '68030', config: falcon-aspace, image_type: TARGET_512, rom: ptos512k.img}
+          - {cpu: '68040', config: falcon-aspace040, image_type: TARGET_1024, rom: ptos1024k.img}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -826,10 +847,10 @@ jobs:
       - name: Time the pBench drawing workloads through libvdi
         run: |
           make '${{ matrix.config }}_defconfig'
-          CONFIG_= python3 -m setconfig CONF_WITH_CDIS_SURFACES=y
+          CONFIG_= python3 -m setconfig '${{ matrix.image_type }}=y' OPTIMIZE_SIZE=y CONF_WITH_CDIS_SURFACES=y
           grep -qx CONF_WITH_CDIS_SURFACES=y .config
-          make -j2 ptos512k.img obj/ldso/runtime/GEMSYS obj/libvdi/PBENCH.TOS
-          python3 tools/pBench/run-native-hatari.py --cpu '${{ matrix.cpu }}' --output logs/pbench-native.txt
+          make -j2 '${{ matrix.rom }}' obj/ldso/runtime/GEMSYS obj/libvdi/PBENCH.TOS
+          python3 tools/pBench/run-native-hatari.py --cpu '${{ matrix.cpu }}' --rom '${{ matrix.rom }}' --output logs/pbench-native.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

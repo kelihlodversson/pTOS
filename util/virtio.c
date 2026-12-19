@@ -182,6 +182,14 @@ BOOL virtio_setup_queue(VIRTIO_DEV *dev)
     return TRUE;
 }
 
+ULONG virtio_features_low(const VIRTIO_DEV *dev)
+{
+    volatile VIRTIO_MMIO_REGS *regs = (volatile VIRTIO_MMIO_REGS *)dev->base;
+
+    vreg_write(&regs->device_features_sel,0);
+    return vreg_read(&regs->device_features);
+}
+
 void virtio_desc_set(VIRTIO_DEV *dev, UWORD index, ULONG addr, ULONG len, UWORD flags, UWORD next)
 {
     dev->desc[index].addr_lo = cpu2le32(addr);
