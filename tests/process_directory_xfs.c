@@ -94,6 +94,19 @@ static const char *absolute_target = "/TARGET\\A";
 const struct ptos_xfs_mount *mint_fat_mount(void) { return &model_mount; }
 LONG mint_fat_check(const fcookie *cookie) { CHECK(cookie->fs); return E_OK; }
 
+#if XFS_BIO_PARTITION_SLOTS
+static BOOL private_media_present;
+
+LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *volume)
+{
+    CHECK(!probe);
+    if (drive != BLKDEVNUM || !private_media_present)
+        return EDRIVE;
+    volume->removable = TRUE;
+    return E_OK;
+}
+#endif
+
 void *kalloc(ULONG size)
 {
     void *memory = malloc(size);
@@ -400,18 +413,27 @@ static void test_drive_removability(void)
     CHECK(xfs_drive_removable(2) == 0);
     CHECK(xfs_drive_removable(3) == 1);
     CHECK(xfs_drive_removable(4) == EDRIVE);
-    CHECK(xfs_drive_removable(20) == EDRIVE);
+    CHECK(xfs_drive_removable(ROOTFS_DRIVE) == EDRIVE);
     CHECK(root_calls == before);
 
-    CHECK(xfs_alias_drive(20, 2) == E_OK && xfs_alias_drive(22, 3) == E_OK);
+    CHECK(xfs_bind_system_root(2,FALSE) == E_OK && xfs_alias_drive(22, 3) == E_OK);
     CHECK(xfs_rebind_drive(23, &second_mount, 3) == E_OK);
     before = root_calls;
-    CHECK(xfs_drive_removable(20) == 0);
+    CHECK(xfs_drive_removable(ROOTFS_DRIVE) == 0);
     CHECK(xfs_drive_removable(22) == 1);
     CHECK(xfs_drive_removable(23) == EINVFN);
     CHECK(root_calls == before);
-    CHECK(xfs_unbind_drive(20) == E_OK && xfs_unbind_drive(22) == E_OK &&
+    CHECK(xfs_unbind_drive(ROOTFS_DRIVE) == E_OK && xfs_unbind_drive(22) == E_OK &&
           xfs_unbind_drive(23) == E_OK);
+#if XFS_BIO_PARTITION_SLOTS
+    private_media_present = TRUE;
+    CHECK(xfs_bind_system_root(BLKDEVNUM,TRUE) == E_OK);
+    CHECK(xfs_drive_removable(ROOTFS_DRIVE) == 1);
+    private_media_present = FALSE;
+    xfs_invalidate_fat_drive(BLKDEVNUM);
+    CHECK(xfs_drive_removable(ROOTFS_DRIVE) == EDRIVE);
+    CHECK(xfs_unbind_drive(ROOTFS_DRIVE) == E_OK);
+#endif
     CHECK(acquired == released && !heap_objects);
     blkdev[2].flags = blkdev[3].flags = 0;
     drvrem = 0;

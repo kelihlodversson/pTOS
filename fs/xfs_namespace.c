@@ -119,11 +119,13 @@ static XFS_ALIAS xfs_alias(WORD alias)
 
 LONG xfs_drive_removable(WORD drive)
 {
-    const XFS_ALIAS *binding = &xfs_aliases[drive];
+    const XFS_ALIAS *binding;
     WORD device = drive;
 
-    if (!(drvbits & (1UL << drive)))
+    if (!valid_alias(drive) || !(drvbits & (1UL << drive)) ||
+        (drive == ROOTFS_DRIVE && root_detached))
         return EDRIVE;
+    binding = &xfs_aliases[drive];
 
     if (binding->mount) {
 #if CONF_WITH_VOLUMEFS
@@ -139,7 +141,14 @@ LONG xfs_drive_removable(WORD drive)
         device = binding->device;
     }
 
-    if (!(blkdev[device].flags & DEVICE_VALID))
+#if XFS_BIO_PARTITION_SLOTS
+    if (device >= BLKDEVNUM) {
+        XFS_BIO_VOLUME volume;
+
+        return xfs_bio_volume(device,FALSE,&volume) == E_OK ? volume.removable : EDRIVE;
+    }
+#endif
+    if (!valid_alias(device) || !(blkdev[device].flags & DEVICE_VALID))
         return EDRIVE;
     return (drvrem & (1UL << device)) != 0;
 }
