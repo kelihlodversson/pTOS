@@ -112,9 +112,14 @@ static int review_regressions(void)
     CHECK(Fclose(fd) == 0);
     CHECK(Dcreate("D:\\Old") == 0 && Dcreate("D:\\New") == 0);
     CHECK(stat64("D:\\RenameFile",&before_rename) == 0);
+    CHECK(Frename(0,"D:\\RenameFile","D:\\RenameFile") == 0);
+    CHECK(stat64("D:\\RenameFile",&info) == 0 && info.st_ctime == before_rename.st_ctime);
+    CHECK(Frename(0,"D:\\Missing","D:\\Missing") < 0);
     CHECK(Frename(0,"D:\\RenameFile","D:\\RenamedFile") == 0);
     CHECK(stat64("D:\\RenamedFile",&info) == 0 && info.st_ctime > before_rename.st_ctime);
     CHECK(stat64("D:\\RenameDir",&before_rename) == 0);
+    CHECK(Frename(0,"D:\\RenameDir","D:\\RenameDir") == 0);
+    CHECK(stat64("D:\\RenameDir",&info) == 0 && info.st_ctime == before_rename.st_ctime);
     CHECK(Frename(0,"D:\\RenameDir","D:\\Old\\RenamedDir") == 0);
     CHECK(stat64("D:\\Old\\RenamedDir",&info) == 0 && info.st_ctime > before_rename.st_ctime);
     CHECK(Ddelete("D:\\Old\\RenamedDir") == 0);

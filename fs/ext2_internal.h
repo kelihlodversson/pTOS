@@ -70,6 +70,7 @@ struct si
     ushort  dev;        /* device this belongs to */
     ushort  rdev;       /* reserved */
     ulong   s_flags;    /* flags */
+    BOOL writing;             /* On-disk superblock has been marked dirty. */
     BOOL failed;              /* metadata I/O failed, require fsck on next boot */
     unsigned retired_cookies;  /* owners still closing after media change */
     ext2_si sbi;        /* actual super info block */

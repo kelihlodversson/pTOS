@@ -27,6 +27,7 @@
 
 #include "ext2_internal.h"
 long    read_ext2_sb_info   (ushort drv);
+LONG ext2_begin_write(SI *s);
 
 
 void ext2_release_volume(SI *s);

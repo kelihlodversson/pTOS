@@ -183,7 +183,7 @@ void ext2_release_volume(SI *s)
     s->di = NULL;
 }
 
-static long ext2_mount_volume(ushort drive, BOOL readonly)
+long read_ext2_sb_info(ushort drive)
 {
     DI *di = bio.get_di(drive);
     SI *s;
@@ -203,8 +203,6 @@ static long ext2_mount_volume(ushort drive, BOOL readonly)
     memset(s,0,sizeof(*s));
     s->di = di;
     s->dev = drive;
-    if (readonly)
-        s->s_flags |= MS_RDONLY;
     info = &s->sbi;
     size = MAX(di->pssize,1024);
     block = size == 1024;
@@ -235,21 +233,6 @@ static long ext2_mount_volume(ushort drive, BOOL readonly)
         rc = EMEDIUMTYPE;
         goto fail;
     }
-    if (!(s->s_flags & MS_RDONLY)) {
-        sb = info->s_sb;
-        sb->s_state = cpu2le16(0);
-        sb->s_mtime = cpu2le32(CURRENT_TIME);
-        sb->s_mnt_count = cpu2le16(le2cpu16(sb->s_mnt_count) + 1);
-        rc = bio.write(info->s_sb_unit);
-        if (rc < 0) {
-            /* Release the failed probe without queuing an attempted mount
-             * time update for writeback when the device is reacquired. */
-            xfs_bio_media_lost(drive);
-            del_cookie(s->root);
-            goto fail;
-        }
-        bio.config(drive,BIO_WB,ENABLE);
-    }
     super[drive] = s;
     return E_OK;
 
@@ -259,10 +242,38 @@ fail:
     return rc;
 }
 
-long read_ext2_sb_info(ushort drive)
+LONG ext2_begin_write(SI *s)
 {
-    long rc = ext2_mount_volume(drive,FALSE);
+    UNIT *unit = s->sbi.s_sb_unit;
+    ext2_sb *sb = s->sbi.s_sb;
+    ULONG old_mtime;
+    UWORD old_count;
+    LONG rc;
 
-    /* Some transports report write protection only on the first write. */
-    return rc == EWRPRO ? ext2_mount_volume(drive,TRUE) : rc;
+    if (s->s_flags & MS_RDONLY)
+        return EROFS;
+    if (s->writing)
+        return E_OK;
+
+    old_mtime = sb->s_mtime;
+    old_count = sb->s_mnt_count;
+    sb->s_state = cpu2le16(0);
+    sb->s_mtime = cpu2le32(CURRENT_TIME);
+    sb->s_mnt_count = cpu2le16(le2cpu16(old_count) + 1);
+    /* This first write must reach the disk before any other metadata can
+     * change. Keep the resident unit out of the writeback queue on failure. */
+    rc = s->di->rwabs(s->di,1,unit->data,unit->size,unit->sector);
+    if (rc < 0) {
+        sb->s_state = cpu2le16(EXT2_VALID_FS);
+        sb->s_mtime = old_mtime;
+        sb->s_mnt_count = old_count;
+        if (rc == EWRPRO) {
+            s->s_flags |= MS_RDONLY;
+            return EROFS;
+        }
+        return rc;
+    }
+    s->writing = TRUE;
+    bio.config(s->dev,BIO_WB,ENABLE);
+    return E_OK;
 }

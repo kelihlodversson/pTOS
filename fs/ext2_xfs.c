@@ -454,6 +454,7 @@ e_chattr (fcookie *fc, int attr)
 {
     COOKIE *c = (COOKIE *) fc->index;
     ushort mode;
+    LONG rc;
 
     REQUIRE_EXT2_MEDIA(fc);
 
@@ -494,6 +495,9 @@ e_chattr (fcookie *fc, int attr)
     return E_OK;
 
 write:
+    rc = ext2_begin_write(c->s);
+    if (rc < 0)
+        return rc;
     c->in.i_mode = cpu2le16 (mode);
     c->in.i_ctime = cpu2le32 (CURRENT_TIME);
     mark_inode_dirty (c);
@@ -507,6 +511,7 @@ e_chown (fcookie *fc, int uid, int gid)
 {
     COOKIE *c = (COOKIE *) fc->index;
     BOOL changed = FALSE;
+    LONG rc;
 
     REQUIRE_EXT2_MEDIA(fc);
 
@@ -518,6 +523,9 @@ e_chown (fcookie *fc, int uid, int gid)
     if (IS_IMMUTABLE (c))
         return EACCES;
 
+    rc = ext2_begin_write(c->s);
+    if (rc < 0)
+        return rc;
     if (uid != -1) {
         changed = le2cpu16(c->in.i_uid) != uid || c->in.osd2.linux2.l_i_uid_high;
         c->in.i_uid = cpu2le16(uid);
@@ -542,6 +550,7 @@ static long _cdecl
 e_chmod (fcookie *fc, unsigned mode)
 {
     COOKIE *c = (COOKIE *) fc->index;
+    LONG rc;
 
     REQUIRE_EXT2_MEDIA(fc);
 
@@ -553,6 +562,9 @@ e_chmod (fcookie *fc, unsigned mode)
     if (IS_IMMUTABLE (c))
         return EACCES;
 
+    rc = ext2_begin_write(c->s);
+    if (rc < 0)
+        return rc;
     c->in.i_mode = cpu2le16 ((le2cpu16 (c->in.i_mode) & S_IFMT) | (mode & S_IALLUGO));
     c->in.i_ctime = cpu2le32 (CURRENT_TIME);
 
@@ -620,6 +632,9 @@ e_mkdir (fcookie *dir, const char *name, unsigned mode)
     if (err < 0)
         return err;
 
+    err = ext2_begin_write(s);
+    if (err < 0)
+        return err;
     inode = ext2_new_inode (dirc, EXT2_IFDIR, &err);
     if (!inode)
         return err;
@@ -814,6 +829,9 @@ e_rmdir (fcookie *dir, const char *name)
     if (retval < 0)
         goto out;
 
+    retval = ext2_begin_write(s);
+    if (retval < 0)
+        goto out;
     /* remove name from directory */
     {
         ext2_d2 *de;
@@ -897,6 +915,9 @@ e_creat (fcookie *dir, const char *name, unsigned mode, int attr, fcookie *fc)
     if (err < 0)
         return err;
 
+    err = ext2_begin_write(dirc->s);
+    if (err < 0)
+        return err;
     if (attr & FA_RDONLY)
         mode &= ~S_IWUGO;
     inode = ext2_new_inode (dirc, mode, &err);
@@ -987,6 +1008,9 @@ e_remove (fcookie *dir, const char *name)
         goto out;
     }
 
+    retval = ext2_begin_write(dirc->s);
+    if (retval < 0)
+        goto out;
     if (!inode->in.i_links_count)
     {
         ALERT (("Ext2-FS [%c]: ext2_unlink: Deleting nonexistent file (%lu), %d", DriveToLetter(inode->dev), inode->inode, le2cpu16 (inode->in.i_links_count)));
@@ -1091,6 +1115,8 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
     retval = ext2_find_entry(olddirc,oldname,strlen(oldname),&old_u,&old_de);
     if (retval < 0)
         goto end_rename;
+    if (olddirc == newdirc && !strcmp(oldname,newname))
+        return E_OK;
 
     bio.lock (old_u);
 
@@ -1189,6 +1215,9 @@ e_rename (fcookie *olddir, char *oldname, fcookie *newdir, const char *newname)
     if (retval < 0)
         goto end_rename;
 
+    retval = ext2_begin_write(s);
+    if (retval < 0)
+        goto end_rename;
     new_u = ext2_add_entry (newdirc, newname, strlen (newname), &new_de, &retval);
     if (!new_u)
         goto end_rename;
@@ -1454,6 +1483,7 @@ static long _cdecl e_wlabel(fcookie *dir, const char *name)
     SI *s = ((COOKIE *)dir->index)->s;
     size_t length = strlen(name);
     char *label;
+    LONG rc;
 
     REQUIRE_EXT2_MEDIA(dir);
     label = s->sbi.s_sb->s_volume_name;
@@ -1462,6 +1492,9 @@ static long _cdecl e_wlabel(fcookie *dir, const char *name)
         return EROFS;
     if (length > sizeof(s->sbi.s_sb->s_volume_name))
         return ERANGE;
+    rc = ext2_begin_write(s);
+    if (rc < 0)
+        return rc;
     memset(label,0,sizeof(s->sbi.s_sb->s_volume_name));
     memcpy(label,name,length);
     bio_MARK_MODIFIED(&bio,s->sbi.s_sb_unit);
@@ -1517,6 +1550,9 @@ e_symlink (fcookie *dir, const char *name, const char *to)
     if (!tolen || tolen >= EXT2_BLOCK_SIZE (dirc->s))
         return EACCES;
 
+    err = ext2_begin_write(dirc->s);
+    if (err < 0)
+        return err;
     inode = ext2_new_inode (dirc, EXT2_IFLNK, &err);
     if (!inode)
         return err;
@@ -1689,6 +1725,9 @@ e_hardlink (fcookie *fromdir, const char *fromname, fcookie *todir, const char *
         if (err < 0)
             goto out;
 
+        err = ext2_begin_write(todirc->s);
+        if (err < 0)
+            goto out;
         u = ext2_add_entry (todirc, toname, tonamelen, &de, &err);
         if (!u)
             goto out;
@@ -1822,7 +1861,7 @@ LONG ext2_shutdown(void)
     for (drive = 0; drive < NUM_DRIVES; drive++) {
         SI *s = super[drive];
         LONG rc;
-        if (!s || (s->s_flags & MS_RDONLY) || s->failed)
+        if (!s || !s->writing || s->failed)
             continue;
         rc = ext2_has_unlinked_inodes(s) ? EWRITF : xfs_bio_flush(drive);
         if (rc == E_OK) {

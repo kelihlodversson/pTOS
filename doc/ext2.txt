@@ -27,8 +27,11 @@ DOS searches and short-mode listings, only names already usable as uppercase
 8.3 aliases are exposed, together with the dot entries where applicable.
 No alias is generated for a long or mixed-case name.
 
-Ext2 is unjournaled. Sync and Fsync write back inode and block metadata.
-An orderly shutdown marks the volume clean after the writeback succeeds.
+Ext2 is unjournaled. Discovery and read-only access leave the disk untouched
+until a file is opened for writing or a filesystem change is requested.
+The superblock is marked dirty before the first write. Sync and Fsync
+write back inode and block metadata. An orderly shutdown marks the volume
+clean after the writeback succeeds.
 A dirty filesystem or one declaring unknown read-only-compatible features
 is mounted read-only. Filesystems with a journal or incompatible layout
 features such as extents, 64-bit descriptors or metadata checksums are

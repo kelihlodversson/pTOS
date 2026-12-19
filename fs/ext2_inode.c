@@ -295,7 +295,7 @@ void rel_cookie(COOKIE *c)
             kfree(s,sizeof(*s));
         return;
     }
-    if (!c->in.i_links_count && !c->open && s->di->valid && !(s->s_flags & MS_RDONLY))
+    if (!c->in.i_links_count && !c->open && s->di->valid && s->writing)
         ext2_delete_inode(c);
 }
 

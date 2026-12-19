@@ -30,6 +30,7 @@
 #include "ram_xfs.h"
 #include "ext2_xfs.h"
 #include "ext2_inode.h"
+#include "ext2_super.h"
 #include "ext2_truncate.h"
 #include "xfs_share.h"
 static long _cdecl e_open       (FILEPTR *f);
@@ -61,6 +62,8 @@ static long _cdecl
 e_open (FILEPTR *f)
 {
     COOKIE *c = (COOKIE *) f->fc.index;
+    int access = f->flags & O_RWMODE;
+    BOOL writable = access == O_WRONLY || access == O_RDWR;
     LONG rc;
 
     DEBUG (("Ext2-FS: e_open: enter #%li", c->inode));
@@ -68,14 +71,13 @@ e_open (FILEPTR *f)
     if (!EXT2_ISREG (le2cpu16 (c->in.i_mode)))
     {
         if (!(EXT2_ISDIR (le2cpu16 (c->in.i_mode)) &&
-             ((f->flags & O_RWMODE) == O_RDONLY))) {
+             access == O_RDONLY)) {
             DEBUG (("Ext2-FS [%c]: e_open: not a regular file or read-only directory (#%ld)", DriveToLetter(f->fc.dev), c->inode));
             return EACCES;
         }
     }
 
-    if (((f->flags & O_RWMODE) == O_WRONLY)
-        || ((f->flags & O_RWMODE) == O_RDWR))
+    if (writable)
     {
         if (c->s->s_flags & MS_RDONLY)
             return EROFS;
@@ -95,6 +97,12 @@ e_open (FILEPTR *f)
 
     if ((f->flags & O_TRUNC) && IS_APPEND(c))
         return EACCES;
+
+    if (writable || (f->flags & O_TRUNC)) {
+        rc = ext2_begin_write(c->s);
+        if (rc < 0)
+            return rc;
+    }
 
     if (f->flags & O_TRUNC)
     {
@@ -264,7 +272,7 @@ static long _cdecl e_read(FILEPTR *f, char *buf, long bytes)
 
     if (rc > 0) {
         f->pos += rc;
-        if (!(c->s->s_flags & (MS_RDONLY | MS_NOATIME)) && !(c->i_flags & MS_NOATIME) && !IS_IMMUTABLE(c)) {
+        if (c->s->writing && !(c->i_flags & MS_NOATIME) && !IS_IMMUTABLE(c)) {
             c->in.i_atime = cpu2le32(CURRENT_TIME);
             mark_inode_dirty(c);
         }
@@ -361,6 +369,7 @@ static long _cdecl
 e_datime(FILEPTR *f, ushort *timeptr, int flag)
 {
     COOKIE *c = (COOKIE *)f->fc.index;
+    LONG rc;
 
     if (ext2_media_status(&f->fc) < 0)
         return E_CHNG;
@@ -372,6 +381,9 @@ e_datime(FILEPTR *f, ushort *timeptr, int flag)
         return EROFS;
     if (IS_IMMUTABLE(c) || IS_APPEND(c))
         return EACCES;
+    rc = ext2_begin_write(c->s);
+    if (rc < 0)
+        return rc;
     c->in.i_mtime = cpu2le32((ULONG)unixtime(timeptr[0],timeptr[1]));
     c->in.i_ctime = cpu2le32(CURRENT_TIME);
     mark_inode_dirty(c);
