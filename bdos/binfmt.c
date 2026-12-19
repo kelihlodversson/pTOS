@@ -15,8 +15,14 @@
 #include "exec_path.h"
 #include "pexecve.h"
 #include "string.h"
+#include "rootfs.h"
+#include "xfs_bio_disk.h"
+#if CONF_WITH_EXT2
+#include "ext2_xfs.h"
+#endif
 
 static BINFMT_REGISTRY registry;
+static WORD config_device;
 
 static void *allocate(ULONG size)
 {
@@ -42,25 +48,36 @@ static void report(ULONG line, const char *message, void *argument)
     kcprintf("PTOS.INI:%lu: %s\n", (unsigned long)line, message);
 }
 
-void binfmt_boot_init(void)
+void binfmt_boot_init(WORD device)
 {
     struct config_work {
         BINFMT_PARSER parser;
         char line[BINFMT_LINE + 2];
         UBYTE input[256];
     } *work;
-    char path[] = "A:\\PTOS.INI";
+    char path[] = "V:\\PART000\\PTOS.INI";
     LONG handle, rc, closed;
     ULONG line = 1, used = 0, total = 0, i;
     BOOL overlong = FALSE;
 
     memset(&registry, 0, sizeof(registry));
-    registry.bootdrive = bootdev;
-    if (bootdev < 0 || bootdev >= 26) {
+    registry.rootdrive = ROOTFS_DRIVE;
+    config_device = device;
+    if (device < 0 || device >= XFS_BIO_DEVICE_COUNT) {
         kcprintf("PTOS.INI: invalid boot drive\n");
+        registry.root.invalid = TRUE;
         return;
     }
-    path[0] += bootdev;
+    if (device < BLKDEVNUM) {
+        strcpy(path,"A:\\PTOS.INI");
+        path[0] += device;
+    } else {
+        unsigned offset = device - BLKDEVNUM + 1;
+
+        path[7] += offset / 100;
+        path[8] += offset / 10 % 10;
+        path[9] += offset % 10;
+    }
     handle = kdos_fopen((long)path, 0);
     if (handle == EFILNF || handle == EPTHNF) return;
     if (handle < 0) {
@@ -70,7 +87,7 @@ void binfmt_boot_init(void)
     work = allocate(sizeof(*work));
     rc = work ? E_OK : ENSMEM;
     if (!work) goto done;
-    binfmt_parser_init(&work->parser, &registry, bootdev, report, NULL);
+    binfmt_parser_init(&work->parser, &registry, ROOTFS_DRIVE, report, NULL);
     for (;;) {
         rc = kdos_fread(handle, sizeof(work->input), (long)work->input);
         if (rc <= 0) break;
@@ -98,9 +115,82 @@ done:
     if (rc < 0) {
         registry.count = 0;
         registry.fat = registry.ramfs = (PTOS_FS_DEFAULTS){0};
+        registry.root.invalid |= registry.root.specified;
         kcprintf("PTOS.INI: configuration discarded (%ld)\n", (long)rc);
     }
     release(work);
+}
+
+static LONG root_device(const UBYTE uuid[16])
+{
+    WORD drive, limit = BLKDEVNUM;
+    LONG match = EDRIVE;
+
+#if XFS_BIO_PARTITION_SLOTS
+    limit = xfs_bio_device_limit();
+#endif
+    for (drive = 2; drive < limit; drive++) {
+        XFS_BIO_VOLUME volume;
+        BOOL matches = FALSE;
+
+        if (xfs_bio_volume(drive,FALSE,&volume) < 0)
+            continue;
+#if CONF_WITH_GPT_SUPPORT
+        matches = !memcmp(uuid,volume.guid,16);
+#endif
+#if CONF_WITH_EXT2
+        if (!matches)
+            matches = ext2_uuid_matches(drive,uuid);
+#endif
+        if (matches) {
+            if (match >= 0)
+                return EEXIST;
+            match = drive;
+        }
+    }
+    return match;
+}
+
+LONG binfmt_bind_system_root(WORD override, BOOL require_ext2)
+{
+    const PTOS_ROOT_CONFIG *root = &registry.root;
+    LONG device = config_device;
+    LONG rc;
+
+    if (bootdev >= 0 && bootdev < BLKDEVNUM && (drvbits & (1UL << bootdev)))
+        device = bootdev;
+    if (override >= 0 && !require_ext2)
+        return xfs_bind_system_root(override,FALSE);
+    if (root->invalid)
+        return EINVAL;
+    if (root->specified) {
+        device = root_device(root->uuid);
+        if (device == EEXIST) {
+            kcprintf("PTOS.INI: fsroot UUID is ambiguous\n");
+            return device;
+        }
+        if (device < 0 && !root->fallback)
+            return device;
+    }
+    if (device >= 0) {
+#if CONF_WITH_EXT2
+        if (require_ext2 && !ext2_partition(device)) {
+            kcprintf("pt/login: the system drive must be ext2\n");
+            return EMEDIA;
+        }
+#endif
+        rc = xfs_bind_system_root(device,root->specified || require_ext2);
+        if (rc == E_OK || !root->specified || !root->fallback)
+            return rc;
+    }
+    kcprintf("PTOS.INI: fsroot unavailable, using the boot volume\n");
+#if CONF_WITH_EXT2
+    if (require_ext2 && !ext2_partition(config_device)) {
+        kcprintf("pt/login: the system drive must be ext2\n");
+        return EMEDIA;
+    }
+#endif
+    return xfs_bind_system_root(config_device,TRUE);
 }
 
 const PTOS_FS_DEFAULTS *binfmt_fs_defaults(BOOL ramfs)

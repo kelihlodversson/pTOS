@@ -64,7 +64,7 @@ static const char *library_path(const char *name, char path[PATH_BYTES], int *sy
     unsigned i, start = sizeof(prefix) - 1, n = start, component = 0, extension = 0;
     int absolute = name[0] && name[1] == ':';
     for (i = 0; i < start; i++) path[i] = prefix[i];
-    path[0] += dl_boot_drive();
+    path[0] += dl_root_drive();
     if (absolute) {
         for (i = 0; i < start; i++)
             if (!*name || upper(*name++) != path[i]) return 0;

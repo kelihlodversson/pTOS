@@ -18,6 +18,9 @@ typedef struct {
     UWORD unit;
     ULONG start, sectors, sector_size;
     char id[4];
+#if CONF_WITH_GPT_SUPPORT
+    UBYTE guid[16];
+#endif
     BOOL removable;
 } XFS_BIO_VOLUME;
 

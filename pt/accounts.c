@@ -208,7 +208,7 @@ static int lookup_passwd(const struct login_paths *paths, const char *name, stru
     if (result != 1)
         return result;
     /* Split off the shell first so the home field can hold a GEMDOS
-     * drive prefix, as well as a Unix-style path rooted on the boot drive. */
+     * drive prefix, as well as a Unix-style path on the system root. */
     shell = strrchr(line, ':');
     if (!shell)
         return 0;

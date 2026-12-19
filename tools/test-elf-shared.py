@@ -101,7 +101,7 @@ class Image(C.Structure):
 
 class StartInfo(C.Structure):
     _fields_ = [(n, C.c_uint32) for n in ("phdr", "phnum", "entry", "base", "pagesz", "basepage", "bootdrive", "load_bias", "phent")]
-    _fields_ += [("phdr_copy", C.c_void_p), ("launch_path", C.c_char_p)]
+    _fields_ += [("phdr_copy", C.c_void_p), ("launch_path", C.c_char_p), ("rootdrive", C.c_uint32)]
 
 
 class StartVectors(C.Structure):

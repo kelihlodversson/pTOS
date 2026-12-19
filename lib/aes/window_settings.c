@@ -1,10 +1,11 @@
-/* Shared GEM frame colours on the boot volume. Each of the two files holds
+/* Shared GEM frame colours on the system volume. Each of the two files holds
  * one complete generation. The older file is replaced under a MiNT share
  * lock so readers see one palette and a failed write preserves its fallback. */
 #include "window_settings.h"
 #include "native_fd_abi.h"
 #include "frame_colours.h"
 #include "gemerror.h"
+#include "rootfs.h"
 #include "runtime_state.h"
 #include "string.h"
 
@@ -34,9 +35,12 @@ static LONG gemdos(ULONG function, UQUAD a, UQUAD b, UQUAD c)
     return (LONG)aes_gemdos_call(function, a, b, c);
 }
 
-static LONG boot_drive(void)
+static LONG settings_drive(void)
 {
-    LONG drive = gemdos(0x154, S_GETWVAL, BOOT_DRIVE_WORD, 0);
+    LONG drive;
+
+    if (rootfs_visible(gemdos(0x0e, -1, 0, 0))) return ROOTFS_DRIVE;
+    drive = gemdos(0x154, S_GETWVAL, BOOT_DRIVE_WORD, 0);
     if (drive < 0) return drive;
     return drive < 26 ? drive : EDRIVE;
 }
@@ -223,7 +227,7 @@ LONG aes_window_defaults_load(AES_WINDOW_COLOURS *colours)
     SETTINGS_RECORD record;
     VOLATILE_COLOURS overlay;
     WORD slot;
-    LONG drive = boot_drive(), result = drive, lock, closed;
+    LONG drive = settings_drive(), result = drive, lock, closed;
     LONG fallback = read_volatile(&overlay);
 
     if (fallback < 0) return fallback;
@@ -258,7 +262,7 @@ LONG aes_window_defaults_set(WORD gadget, WORD top, WORD bottom)
 
     if (fallback < 0) return fallback;
     if (!fallback) {
-        drive = boot_drive();
+        drive = settings_drive();
         lock = drive < 0 ? drive : settings_lock(drive, TRUE);
         result = lock;
         if (lock >= 0) {

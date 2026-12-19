@@ -30,7 +30,7 @@ format. Its early CPU check rejects CPUs that cannot run that kernel.
 Boot media
 ----------
 
-Copy the supplied EMUCON.TOS to the root of the boot drive, including when
+Copy the supplied EMUCON.TOS to the system root, including when
 using an Atari or Amiga ROM. Raspberry Pi SD images include it there. The
 shell is a native ELF executable on every release target. On MMU m68k,
 classic PRG applications can still be started from the shell. The PRG-only
@@ -39,7 +39,7 @@ If no shell is present the console reports the drives and filenames tried. A ker
 can still run AUTO programs. The virt-arm-desktop, virt-m68k-desktop
 and x32 desktop profiles start EMUDESK.PRG with userspace libaes over
 CUIS. Install the matching GEMSYS runtime tree from obj/ldso/runtime
-on the boot drive. EmuCON remains the fallback if the desktop cannot
+on the system root. EmuCON remains the fallback if the desktop cannot
 start. The console-first ARM and m68k profiles can still boot the
 external CLI with the graphics libraries omitted.
 

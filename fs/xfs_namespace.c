@@ -12,6 +12,7 @@
 #include "config.h"
 #include "portab.h"
 #include "xfs.h"
+#include "rootfs.h"
 #include "fpipe.h"
 #include "fs.h"
 #include "mint_fat.h"
@@ -78,6 +79,7 @@ typedef struct {
 } XFS_ALIAS;
 
 static XFS_ALIAS xfs_aliases[BLKDEVNUM];
+static BOOL root_requires_media, root_detached;
 
 static BOOL valid_alias(WORD alias)
 {
@@ -103,6 +105,8 @@ static XFS_ALIAS xfs_alias(WORD alias)
 {
     XFS_ALIAS binding = xfs_aliases[alias];
 
+    if (alias == ROOTFS_DRIVE && root_detached)
+        return (XFS_ALIAS){0};
     if (!binding.mount && (drvbits & (1UL << alias))) {
         binding.mount = xfs_block_mount(alias);
         binding.device = alias;
@@ -178,14 +182,14 @@ static void xfs_retire_alias_cwds(WORD alias, ULONG generation);
 
 /* Each alias is bound to a provider and physical device. The binding
  * owns no driver cookie, so removing it cannot revoke an open file. */
-LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD device)
+static LONG xfs_bind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD device, BOOL probe)
 {
     XFS_ALIAS old;
     XFS_DIRREF root;
     WORD i;
     LONG rc;
 
-    if (!valid_alias(alias) || !valid_alias(device))
+    if (!valid_alias(alias) || device < 0 || device >= XFS_BIO_DEVICE_COUNT)
         return EDRIVE;
     if (!mount || !mount->driver)
         return EINVFN;
@@ -208,10 +212,12 @@ LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD devic
             return EACCDN;
     }
 
-    rc = xfs_root(mount, device, &root);
-    if (rc < 0)
-        return rc;
-    xfs_release_directory(&root);
+    if (probe) {
+        rc = xfs_root(mount, device, &root);
+        if (rc < 0)
+            return rc;
+        xfs_release_directory(&root);
+    }
     if (xfs_aliases[alias].generation != old.generation)
         return E_CHNG;
 
@@ -223,6 +229,43 @@ LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD devic
     drvbits |= 1UL << alias;
     xfs_retire_alias_cwds(alias, old.generation);
     return E_OK;
+}
+
+LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD device)
+{
+    if (!valid_alias(device))
+        return EDRIVE;
+    return xfs_bind_drive(alias,mount,device,TRUE);
+}
+
+LONG xfs_bind_system_root(WORD device, BOOL require_media)
+{
+    XFS_ALIAS source = {0};
+    LONG rc;
+
+    if (device < 0 || device >= XFS_BIO_DEVICE_COUNT || device == ROOTFS_DRIVE)
+        return EDRIVE;
+    if (valid_alias(device))
+        source = xfs_alias(device);
+    if (!source.mount)
+        source = (XFS_ALIAS){ .mount = xfs_block_mount(device), .device = device };
+#if CONF_WITH_VOLUMEFS
+    if (source.mount == volumefs_mount())
+        return EDRIVE;
+#endif
+    rc = xfs_bind_drive(ROOTFS_DRIVE,source.mount,source.device,require_media);
+    if (rc == E_OK) {
+        root_requires_media = require_media;
+        root_detached = FALSE;
+    }
+    return rc;
+}
+
+BOOL xfs_system_root_present(void)
+{
+    const XFS_ALIAS *root = &xfs_aliases[ROOTFS_DRIVE];
+
+    return root->mount && (!valid_alias(root->device) || (drvbits & (1UL << root->device)));
 }
 
 LONG xfs_register_drive(WORD drive, const struct ptos_xfs_mount *mount)
@@ -737,8 +780,14 @@ static LONG xfs_start_path(PD *process, BOOL absolute, XFS_RESOLVED *result,
     const XFS_DIRTBL_ENTRY *entry = absolute ? NULL : xfs_cwd_entry(process, result->drive);
     LONG rc;
 
-    if (!entry)
-        return xfs_root(result->binding.mount, result->binding.device, &result->directory);
+    if (!entry) {
+        rc = xfs_root(result->binding.mount, result->binding.device, &result->directory);
+        if (rc == E_OK && result->drive == ROOTFS_DRIVE && root_detached) {
+            xfs_release_directory(&result->directory);
+            return E_CHNG;
+        }
+        return rc;
+    }
 #if CONF_WITH_VOLUMEFS
     result->volume = entry->volume;
     if (!xfs_volume_live(&result->volume)) return E_CHNG;
@@ -1802,7 +1851,11 @@ void xfs_shutdown_cwds(void)
 
 void xfs_invalidate_block_drive(const struct ptos_xfs_mount *mount, WORD drive)
 {
+    const XFS_ALIAS *root = &xfs_aliases[ROOTFS_DRIVE];
     ULONG i;
+
+    if (root_requires_media && root->mount == mount && root->device == drive)
+        root_detached = TRUE;
     for (i = 1; i < XFS_MAX_CWD; i++) {
         XFS_DIRTBL_ENTRY *entry = &xfs_dirtbl[i];
         XFS_ALIAS binding;

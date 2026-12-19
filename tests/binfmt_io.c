@@ -319,7 +319,7 @@ static void redirect_vectors(void)
 int main(void)
 {
     parent.p_curdrv = 2;
-    binfmt_boot_init();
+    binfmt_boot_init(bootdev);
     reset(NORMAL);
     assert(load() == 0 && interpreter_opens == 1 && !allocations && !handles);
     reset(CLOSE_PROBE);

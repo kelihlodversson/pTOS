@@ -584,8 +584,8 @@ finish_cuis_input() {
 
 start_vm suite
 if [ "$autorun" = false ] && [ -f "$top/test-dir/cliargs.tos" ]; then
-    type_line 'path c:\'
-    type_line 'cd c:\tests'
+    type_line 'path u:\'
+    type_line 'cd u:\tests'
     nested_console=false
     if [ "$suite_program" = runvec.tos ]; then
         # The second EmuCON starts through Pexecve with a vector environment.

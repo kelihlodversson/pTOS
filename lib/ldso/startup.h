@@ -11,12 +11,14 @@
 #define DL_AT_PTOS_BOOTDRIVE 0x5001
 #define DL_AT_PTOS_LOADBIAS 0x5002
 #define DL_AT_PTOS_ENTRY_TYPE 0x5006
+#define DL_AT_PTOS_ROOTDRIVE 0x5007
 
 typedef struct dl_start_info {
     uint32_t phdr, phnum, entry, base, pagesz, basepage, bootdrive, load_bias;
     uint32_t phent;
     const void *phdr_copy; /* when the table isn't covered by a PT_LOAD */
     const char *launch_path; /* qualified path for the launch snapshot */
+    uint32_t rootdrive;
 } DL_START_INFO;
 
 typedef struct dl_start_vectors {

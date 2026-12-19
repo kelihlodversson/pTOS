@@ -119,7 +119,7 @@ config CONF_EXTERNAL_DESK
 	depends on CONF_WITH_CDIS_SURFACES
 	select CONF_WITH_SSYSTEM
 	help
-	  Load EMUDESK.PRG or DESKTOP.PRG from the boot drive as an ELF
+	  Load EMUDESK.PRG or DESKTOP.PRG from the system root as an ELF
 	  application using libaes.so. If the desktop is missing, boot the
 	  external shell when it is configured.
 

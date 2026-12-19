@@ -32,6 +32,7 @@ extern FILESYS ext2_filesys;
 
 const struct ptos_xfs_mount *ext2_mount(void);
 BOOL ext2_partition(WORD drive);
+BOOL ext2_uuid_matches(WORD drive, const UBYTE uuid[16]);
 LONG ext2_media_status(const fcookie *cookie);
 void ext2_retire(WORD dev);
 LONG ext2_shutdown(void);

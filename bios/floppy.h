@@ -21,7 +21,7 @@
  */
 
 void flop_hdv_init(void);
-WORD flop_boot_read(void);
+WORD flop_boot_read(WORD drive);
 LONG flop_mediach(WORD dev);
 
 /* xbios functions */
