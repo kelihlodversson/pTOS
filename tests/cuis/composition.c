@@ -55,6 +55,15 @@ void cdis_image_release(CDIS_IMAGE *image)
 {
     if (image) image->refs--;
 }
+void cdis_image_retire(CDIS_IMAGE *image)
+{
+    cdis_image_release(image);
+}
+void cdis_image_size(const CDIS_IMAGE *image, ULONG *width, ULONG *height)
+{
+    *width = image->width ? image->width : 72;
+    *height = 10;
+}
 void cdis_reap_images(void) { }
 ULONG cdis_image_revision(CDIS_IMAGE *image) { return image->revision; }
 ULONG cdis_image_coverage(CDIS_IMAGE *image, ULONG x, ULONG y, ULONG n, BOOL *opaque)
@@ -415,5 +424,148 @@ static int composition_checks(void)
     cdis_cursor_pause(FALSE);
     slice_checkpoints = UINT32_MAX;
     display_width = 1024; display_height = 768;
+    return 0;
+}
+
+static int tracking_preview_checks(void)
+{
+    CUIS_POINTER_STATE event;
+    CUIS_POLL_REQUEST request = {0};
+    CUIS_POLL_RESULT result;
+    CUIS_WINDOW *tracked;
+    CUIS_CLIENT *owner;
+    LONG sa, sb, wa, wb;
+    ULONG pass;
+    UQUAD flags;
+
+    display_width = 10; display_height = 5;
+    pointer_initialized = TRUE;
+    pointer_width = 10; pointer_height = 5;
+    pointer_x = 1; pointer_y = 1; pointer_buttons = 0;
+    pointer_suppressed = pointer_legacy_drag = FALSE;
+    test_images[0].invert = TRUE;
+    test_images[1].color = 0x102030;
+    run = &first;
+    sa = cuis_service(CUIS_SESSION_START,0);
+    owner = find_handle(sa);
+    wa = cuis_window_service(CUIS_WINDOW_CREATE,0,0,4,5,0);
+    CHECK(wa >= 0);
+    tracked = input_window(wa);
+    CHECK(cuis_window_service(CUIS_WINDOW_SHOW,wa,0,0,0,0) == E_OK);
+    CHECK(cuis_tracking_preview(sa,0,0,0) == EACCDN);
+    run = &second;
+    sb = cuis_service(CUIS_SESSION_START,0);
+    wb = cuis_window_service(CUIS_WINDOW_CREATE,0,0,10,5,0);
+    CHECK(wb >= 0 && cuis_window_service(CUIS_WINDOW_POLICY,wb,1,0,0,0) == E_OK);
+    CHECK(cuis_window_service(CUIS_WINDOW_SURFACE,wb,1,0,0,0) == E_OK);
+    run = &first;
+    input_modifiers = 2;
+    CHECK(cuis_pointer_packet(0,0,1,NULL,NULL) && pointer_capture == tracked);
+    CHECK(cuis_tracking_preview(sa,1,0,0) == EINVAL);
+    CHECK(cuis_tracking_preview(sa,0,6,0) == E_OK && tracking_preview.owner == owner);
+    run = &second;
+    CHECK(cuis_window_service(CUIS_WINDOW_SHOW,wb,0,0,0,0) == E_OK);
+    CHECK(focus == find_handle(sb) && pointer_capture == tracked);
+    CHECK(cuis_tracking_preview(sb,0,0,0) == EACCDN);
+    CHECK(cuis_display_lock(sb,1,0) == E_OK);
+    CHECK(cuis_display_redraw(sb,0,0,10,5) == E_OK);
+    CHECK(cuis_display_lock(sb,0,0) == E_OK);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[6] == (0x00ffffffUL ^ (0x102030UL + 6)));
+
+    run = &first;
+    CHECK(cuis_tracking_preview(sa,0,8,0) == E_OK && test_images[0].refs == 1);
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[6] == 0x102036 && test_scanout[8] == (0x00ffffffUL ^ 0x102038UL));
+    input_modifiers = 6;
+    CHECK(cuis_pointer_packet(5,0,1,NULL,NULL) && window_at(6,1)->client != owner);
+    input_modifiers = 4;
+    CHECK(cuis_state_service(sa,0x1000,0x1004,0x1008,0x100c,0) == E_OK && copied[3] == 4);
+    CHECK(cuis_keyboard_physical(KBD_LEFT_META,TRUE) == 1);
+    CHECK(cuis_state_service(sa,0x1000,0x1004,0x1008,0x100c,CUIS_INPUT_EXTENDED_MODIFIERS) == E_OK &&
+          copied[3] == (4|CUIS_MOD_META));
+    CHECK(cuis_keyboard_physical(KBD_LEFT_META,FALSE) == 1);
+    CHECK(cuis_endpoint_fd(sa,CUIS_FD_ACQUIRE,0) >= 0);
+    request.events = CUIS_READY_RECT1;
+    request.flags = CUIS_POLL_EXTENDED_MODIFIERS;
+    request.rect[0] = (CUIS_POLL_RECT){6,1,1,1,TRUE};
+    CHECK(arm_endpoint(&request) == E_OK && !request.initial_events);
+    CHECK(cuis_pointer_packet(1,0,1,NULL,NULL));
+    input_modifiers = 2;
+    CHECK(cuis_pointer_packet(0,0,0,NULL,NULL));
+    CHECK(!tracking_preview.owner && !test_images[0].refs && !owner->capture_lost);
+    CHECK(cuis_keyboard_physical(KBD_LEFT_META,TRUE) == 1);
+    CHECK(cuis_state_service(sa,0x1000,0x1004,0x1008,0x100c,CUIS_INPUT_EXTENDED_MODIFIERS) == E_OK &&
+          copied[3] == 2);
+    CHECK(read_endpoint(&result) == CUIS_READY_RECT1 && result.modifiers == 2);
+    CHECK(cuis_endpoint_fd(sa,CUIS_FD_RELEASE,0) == E_OK);
+    CHECK(cuis_keyboard_physical(KBD_LEFT_META,FALSE) == 1);
+    CHECK(cuis_tracking_preview(sa,0,0,0) == EACCDN);
+    CHECK(!find_handle(sb)->edge_count);
+    pass = 0;
+    while (cuis_window_pointer_read(wa,(uintptr_t)&event) == 1) {
+        if (event.flags & CUIS_POINTER_CHANGED) {
+            if (event.buttons) { CHECK(!pass && event.modifiers == 2); pass = 1; }
+            else { CHECK(pass == 3 && event.modifiers == 2); pass = 4; }
+        } else if (pass == 1 && event.x == 6) {
+            CHECK(event.modifiers == 6); pass = 2;
+        } else if (pass == 2 && event.x == 7) {
+            CHECK(event.modifiers == 4); pass = 3;
+        }
+    }
+    CHECK(pass == 4 && focus == find_handle(sb));
+    input_ticks += 4; cuis_compose_tick();
+    CHECK(test_scanout[8] == 0x102038);
+
+    for (pass = 0; pass < 2; pass++) {
+        run = &second;
+        CHECK(cuis_window_service(CUIS_WINDOW_HIDE,wb,0,0,0,0) == E_OK);
+        run = &first;
+        CHECK(cuis_window_service(CUIS_WINDOW_SHOW,wa,0,0,0,0) == E_OK);
+        CHECK(cuis_pointer_packet(-6,0,1,NULL,NULL) && pointer_capture == tracked);
+        CHECK(cuis_tracking_preview(sa,0,0,0) == E_OK);
+        if (!pass) {
+            CHECK(cuis_endpoint_fd(sa,CUIS_FD_ACQUIRE,0) >= 0);
+            request = (CUIS_POLL_REQUEST){0};
+            request.events = CUIS_READY_BUTTON | CUIS_READY_CAPTURE_LOST;
+            request.button_mask = 1; request.button_state = 1;
+            request.clicks = request.invert = 1;
+            CHECK(arm_endpoint(&request) == E_OK);
+            CHECK(cuis_window_service(CUIS_WINDOW_HIDE,wa,0,0,0,0) == E_OK);
+            CHECK(owner->capture_lost && !owner->edge_count);
+        } else cuis_process_exit(&first);
+        CHECK(!pointer_capture && !tracking_preview.owner && !test_images[0].refs && pointer_suppressed);
+        CHECK(cuis_tracking_preview(sa,0,0,0) == EACCDN);
+        CHECK(cuis_pointer_packet(0,0,0,NULL,NULL) && !pointer_suppressed);
+        if (!pass) {
+            CHECK(cuis_window_service(CUIS_WINDOW_SHOW,wa,0,0,0,0) == E_OK);
+            CHECK(cuis_pointer_packet(0,0,1,NULL,NULL) && cuis_pointer_packet(0,0,0,NULL,NULL));
+            CHECK(read_endpoint(&result) == CUIS_READY_CAPTURE_LOST && owner->edge_count == 2);
+            request.generation = request.binding = request.initial_events = 0;
+            request.button_state = 0;
+            CHECK(arm_endpoint(&request) == E_OK);
+            CHECK(read_endpoint(&result) == CUIS_READY_BUTTON && result.buttons == 1);
+
+            CHECK(cuis_pointer_packet(0,0,1,NULL,NULL) && cuis_tracking_preview(sa,0,0,0) == E_OK);
+            while (cuis_window_pointer_read(wa,(uintptr_t)&event) == 1) ;
+            request = (CUIS_POLL_REQUEST){0};
+            request.events = CUIS_READY_CONTROL | CUIS_READY_CAPTURE_LOST;
+            request.window = wa;
+            request.window_events = CUIS_EVENT_POINTER;
+            CHECK(arm_endpoint(&request) == E_OK && !request.initial_events);
+            flags = cuis_input_lock();
+            enter_console(&third);
+            cuis_input_unlock(flags);
+            CHECK(read_endpoint(&result) == CUIS_READY_CAPTURE_LOST && tracked->visible && !tracking_preview.owner);
+            CHECK(cuis_endpoint_fd(sa,CUIS_FD_RELEASE,0) == E_OK);
+            cuis_process_exit(&third);
+            CHECK(cuis_pointer_packet(0,0,0,NULL,NULL) && !pointer_suppressed);
+        }
+    }
+    cuis_process_exit(&second);
+    input_modifiers = 0;
+    test_images[0].invert = FALSE;
+    display_width = 1024; display_height = 768;
+    CHECK(allocations == frees);
     return 0;
 }

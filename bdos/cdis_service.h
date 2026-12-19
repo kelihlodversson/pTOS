@@ -12,6 +12,9 @@ void cdis_image_unpin(CDIS_IMAGE *image);
 /* Retire bindings deferred by in-progress frames, in task context. */
 void cdis_reap_images(void);
 void cdis_image_release(CDIS_IMAGE *image);
+/* Transfer one reference to task-context cleanup from an IRQ producer. */
+void cdis_image_retire(CDIS_IMAGE *image);
+void cdis_image_size(const CDIS_IMAGE *image, ULONG *width, ULONG *height);
 ULONG cdis_image_revision(CDIS_IMAGE *image);
 BOOL cdis_image_covers(const CDIS_IMAGE *image, ULONG width, ULONG height);
 BOOL cdis_image_is_opaque(const CDIS_IMAGE *image);

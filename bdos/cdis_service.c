@@ -19,7 +19,7 @@ struct cdis_image {
     CDIS_SURFACE surface;
     struct cdis_image *deferred_next;
     ULONG frame_pins;
-    BOOL deferred_release;
+    ULONG deferred_references;
 };
 static const char surface_type;
 static CDIS_IMAGE *deferred_images;
@@ -85,16 +85,29 @@ void cdis_image_unpin(CDIS_IMAGE *image)
     image->frame_pins--;
 }
 
+static void defer_reference(CDIS_IMAGE *image)
+{
+    if (!image->deferred_references++) {
+        image->deferred_next = deferred_images;
+        deferred_images = image;
+    }
+}
+
+void cdis_image_retire(CDIS_IMAGE *image)
+{
+    uintptr_t irq = kowner_irq_save();
+    defer_reference(image);
+    kowner_irq_restore(irq);
+}
+
 void cdis_image_release(CDIS_IMAGE *image)
 {
     uintptr_t irq;
 
     if (!image) return;
     irq = kowner_irq_save();
-    if (image->frame_pins && !image->deferred_release) {
-        image->deferred_next = deferred_images;
-        image->deferred_release = TRUE;
-        deferred_images = image;
+    if (image->frame_pins && !image->deferred_references) {
+        defer_reference(image);
         kowner_irq_restore(irq);
         return;
     }
@@ -106,6 +119,7 @@ void cdis_reap_images(void)
 {
     CDIS_IMAGE **link, *image;
     uintptr_t irq;
+    ULONG references;
 
     /* XFS final close and RAMFS reclamation run in task context, never in
      * the strip renderer. A rebound image may have been pinned again. */
@@ -117,12 +131,19 @@ void cdis_reap_images(void)
         if (image) {
             *link = image->deferred_next;
             image->deferred_next = NULL;
-            image->deferred_release = FALSE;
+            references = image->deferred_references;
+            image->deferred_references = 0;
         }
         kowner_irq_restore(irq);
         if (!image) return;
-        xfs_close_file(&image->file);
+        while (references--) xfs_close_file(&image->file);
     }
+}
+
+void cdis_image_size(const CDIS_IMAGE *image, ULONG *width, ULONG *height)
+{
+    *width = image->surface.layout.width;
+    *height = image->surface.layout.height;
 }
 
 ULONG cdis_image_revision(CDIS_IMAGE *image)

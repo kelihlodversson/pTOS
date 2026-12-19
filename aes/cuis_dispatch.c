@@ -39,10 +39,14 @@ LONG cuis_dispatch(ULONG fn, UQUAD a, UQUAD b, UQUAD c, UQUAD d, UQUAD e, UQUAD 
         fn == CUIS_MOUSE_LOCK ? cuis_mouse_lock(a, b, c) :
         fn == CUIS_DISPLAY_LOCK ? cuis_display_lock(a, b, c) :
         fn == CUIS_REGION_INFO ? cuis_region_info(a, b, c) :
-        fn == CUIS_INPUT_STATE ? cuis_state_service(a, b, c, d, e) :
+        fn == CUIS_INPUT_STATE ? cuis_state_service(a, b, c, d, e, f) :
         fn == CUIS_ENDPOINT_PUBLISH ? cuis_endpoint_publish(a, b) :
         fn == CUIS_POINTER_STYLE ? cuis_pointer_style(a, b, c) :
         fn == CUIS_POINTER_UPDATE ? cuis_pointer_update(a, b, c) :
+        fn == CUIS_WINDOW_POINTER_READ ? cuis_window_pointer_read(a, b) :
+#if CONF_WITH_CDIS_SURFACES
+        fn == CUIS_TRACKING_PREVIEW ? cuis_tracking_preview(a, b, c, d) :
+#endif
         fn == CUIS_CONTROL_READ ? cuis_control_service(a,
             b, c, d, e) :
         fn == CUIS_SESSION_START ? cuis_endpoint_start(a, b) :

@@ -9,6 +9,7 @@ struct cuis_client;
 struct cuis_client *cuis_keyboard_context(ULONG handle);
 void cuis_keyboard_focus(struct cuis_client *client, BOOL console);
 void cuis_keyboard_retire(struct cuis_client *client);
+ULONG cuis_keyboard_pointer_modifiers(void); /* Input IRQs excluded. */
 extern const DEVDRV cuis_keyboard_device;
 LONG cuis_keyboard_read(FILEPTR *file, VADDR address, LONG bytes);
 LONG cuis_keyboard_ready(const FILEPTR *file, UWORD events);

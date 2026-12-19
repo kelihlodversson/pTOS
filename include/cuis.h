@@ -27,6 +27,15 @@
 /* Selectors 30 and 31 were the retired CUIS byte transport. */
 #define CUIS_PROCESS_WAIT_MAX 16UL /* Fixed-width PROCESS rights in a poll request. */
 #define CUIS_INPUT_STATE 33UL
+/* Optional sixth INPUT_STATE argument. The low nibble remains the BIOS
+ * Shift, Control and Alternate state. The focused or capturing session can
+ * also read the extended physical modifier bits. */
+#define CUIS_INPUT_EXTENDED_MODIFIERS 1UL
+#define CUIS_MOD_LEGACY_MASK 0x0fUL
+#define CUIS_MOD_LEFT_ALT  0x100UL
+#define CUIS_MOD_RIGHT_ALT 0x200UL
+#define CUIS_MOD_META      0x400UL
+#define CUIS_MOD_CAPS      0x800UL
 #define CUIS_DISPLAY_LOCK 35UL
 #define CUIS_REGION_INFO 36UL
 #define CUIS_REGION_BACKGROUND 0x80000000UL
@@ -87,6 +96,13 @@ typedef char CUIS_WINDOW_STATE_LAYOUT[sizeof(CUIS_WINDOW_STATE) == 16 ? 1 : -1];
 #define CUIS_WINDOW_NO_ACTIVATE 1UL
 /* SHOW/RAISE only. Give a window focus within the already active session. */
 #define CUIS_WINDOW_ACTIVATE_IF_FOCUSED 2UL
+/* TRACKING_PREVIEW replaces the session's outline during its primary-button
+ * capture. Arguments are session, CDIS invert-mask fd, x, y. Pass
+ * CUIS_SURFACE_DETACH and zero coordinates to clear only the outline. */
+#define CUIS_TRACKING_PREVIEW 103UL
+/* Read an owned window's queued pointer sample into CUIS_POINTER_STATE.
+ * Returns 1 for a sample, 0 for an empty queue, or ERANGE after lost samples. */
+#define CUIS_WINDOW_POINTER_READ 104UL
 #define CUIS_MOVE_CANCEL  0UL
 #define CUIS_MOVE_DRAG    1UL
 #define CUIS_MOVE_RELEASE 2UL
@@ -158,6 +174,7 @@ typedef struct {
 } __attribute__((aligned(4))) CUIS_ENTRY_STATE;
 typedef char CUIS_ENTRY_STATE_LAYOUT[sizeof(CUIS_ENTRY_STATE) == 136 ? 1 : -1];
 #define CUIS_READY_CHILD 2048UL
+#define CUIS_READY_CAPTURE_LOST 8192UL /* A primary-button capture was cancelled. */
 #define CUIS_READY_CONTROL 512UL
 #define CUIS_READY_SERVICE 1024UL
 #define CUIS_MOUSE_FRESH 2UL
@@ -175,7 +192,7 @@ typedef char CUIS_ENTRY_STATE_LAYOUT[sizeof(CUIS_ENTRY_STATE) == 136 ? 1 : -1];
 #define CUIS_READY_RECT1 32UL
 #define CUIS_READY_RECT2 64UL
 #define CUIS_READY_INPUT (CUIS_READY_BUTTON | CUIS_READY_RECT1 | CUIS_READY_RECT2)
-#define CUIS_READY_ALL (CUIS_READY_INPUT | CUIS_READY_NOTICE | CUIS_READY_MESSAGE | CUIS_READY_TIMER | CUIS_READY_SURFACE | CUIS_READY_DISPLAY | CUIS_READY_CONTROL | CUIS_READY_SERVICE | CUIS_READY_CHILD | CUIS_READY_BATCH)
+#define CUIS_READY_ALL (CUIS_READY_INPUT | CUIS_READY_NOTICE | CUIS_READY_MESSAGE | CUIS_READY_TIMER | CUIS_READY_SURFACE | CUIS_READY_DISPLAY | CUIS_READY_CONTROL | CUIS_READY_SERVICE | CUIS_READY_CHILD | CUIS_READY_BATCH | CUIS_READY_CAPTURE_LOST)
 #define CUIS_READY_NOTICE 4UL
 #define CUIS_NOTICE_REDRAW 1UL
 #define CUIS_NOTICE_ACTIVATE 2UL
@@ -191,6 +208,11 @@ typedef char CUIS_NOTICE_STATE_LAYOUT[sizeof(CUIS_NOTICE_STATE) == 16 ? 1 : -1];
 #define CUIS_EVENT_REDRAW 4UL
 #define CUIS_POINTER_CHANGED 3UL
 #define CUIS_POINTER_INSIDE 4UL
+typedef struct {
+    LONG x, y;
+    ULONG buttons, flags, modifiers;
+} __attribute__((aligned(4))) CUIS_POINTER_STATE;
+typedef char CUIS_POINTER_STATE_LAYOUT[sizeof(CUIS_POINTER_STATE) == 20 ? 1 : -1];
 /* Bound each session's kernel allocations independently of available RAM. */
 #define CUIS_WINDOWS_PER_SESSION 64UL
 

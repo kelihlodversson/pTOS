@@ -21,15 +21,15 @@ static int pointer_checks(void)
     a=cuis_window_service(CUIS_WINDOW_CREATE,0,0,100,100,0);
     CHECK(a >= 0 && PW(CUIS_WINDOW_SHOW,a) == E_OK);
     CHECK(point_at(10,10,0) && pointer_hover == input_window(a));
-    CHECK(cuis_state_service(session,0x1000,0x1004,0x1008,0x100c) == E_OK);
+    CHECK(cuis_state_service(session,0x1000,0x1004,0x1008,0x100c, 0) == E_OK);
     CHECK(copied[0] == 10 && copied[1] == 10 && copied[2] == 0);
-    CHECK(cuis_state_service(session,0,0x1004,0x1008,0x100c) == EIMBA);
+    CHECK(cuis_state_service(session,0,0x1004,0x1008,0x100c, 0) == EIMBA);
     CHECK(point_at(12,13,1) && PW(CUIS_FOCUS_QUERY,a) == 1 && pointer_capture == input_window(a));
     run=&second;
     CHECK(cuis_service(CUIS_SESSION_START,0) >= 0);
     b=cuis_window_service(CUIS_WINDOW_CREATE,20,20,20,20,0);
     CHECK(b > a && PW(CUIS_WINDOW_SHOW,b) == E_OK);
-    CHECK(cuis_state_service(session,0x1000,0x1004,0x1008,0x100c) == EACCDN);
+    CHECK(cuis_state_service(session,0x1000,0x1004,0x1008,0x100c, 0) == EACCDN);
     CHECK(point_at(25,25,1));
     run=&first; CHECK(pointer_capture == input_window(a));
     CHECK(point_at(25,25,0) && !pointer_capture);
@@ -57,7 +57,7 @@ static int pointer_checks(void)
     CHECK(legacy_pointer_calls == before+1);
     CHECK(cuis_pointer_packet(32767,32767,0,&x,&y) == FALSE);
     CHECK(x == display_width - 1 && y == display_height - 1);
-    CHECK(cuis_state_service(session,0x1000,0x1004,0x1008,0x100c) == E_OK);
+    CHECK(cuis_state_service(session,0x1000,0x1004,0x1008,0x100c, 0) == E_OK);
     CHECK(copied[0] == x && copied[1] == y);
     point_at(20,20,1); cuis_process_exit(&first);
     CHECK(!pointer_capture && pointer_suppressed);

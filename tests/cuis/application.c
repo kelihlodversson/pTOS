@@ -1195,7 +1195,8 @@ static int input_api_checks(void)
     queue_key(0x1e);
     CHECK(appl_write(7, 16, message) == 1);
     before = wait_calls;
-    CHECK(MULTI(63, 9, message) == 63 && wait_calls == before + 1 && waited_mask == (CUIS_READY_ALL & ~(CUIS_READY_SURFACE|CUIS_READY_DISPLAY|CUIS_READY_CONTROL|CUIS_READY_SERVICE|CUIS_READY_BATCH)));
+    CHECK(MULTI(63, 9, message) == 63 && wait_calls == before + 1 &&
+          waited_mask == (CUIS_READY_INPUT|CUIS_READY_NOTICE|CUIS_READY_MESSAGE|CUIS_READY_TIMER|CUIS_READY_CHILD));
     /* Absolute deadlines are expressed in the native five-millisecond ticks. */
     CHECK(!pipe_count && pending_wait.milliseconds == 9 && waited_interval == 9 && key == 0x1e61 && clicks == 2);
     CHECK(x == 17 && y == 23 && buttons == 2 && mods == 5);

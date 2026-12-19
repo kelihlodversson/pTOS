@@ -21,12 +21,12 @@ static int mouse_control_checks(void)
     CHECK(cuis_mouse_active() && !ca->windows);
     run = &second; clear_pointer_fixture(window); run = &first;
     input_modifiers = 5;
-    CHECK(cuis_state_service(a,0x1000,0x1004,0x1008,0x100c) == E_OK && copied[3] == 5);
+    CHECK(cuis_state_service(a,0x1000,0x1004,0x1008,0x100c, 0) == E_OK && copied[3] == 5);
     CHECK(point_at(210,210,1) && focus_window == wb && !pointer_activation_drag);
     CHECK(ca->edge_count == 1 && !cb->edge_count && !wb->pointer_count);
     input_modifiers = 2;
     CHECK(ca->button_edges[ca->edge_head].state == 5);
-    CHECK(cuis_state_service(a,0x1000,0x1004,0x1008,0x100c) == E_OK && copied[3] == 2);
+    CHECK(cuis_state_service(a,0x1000,0x1004,0x1008,0x100c, 0) == E_OK && copied[3] == 2);
     input_modifiers = 0;
     CHECK(tap_key(0x12) && focus_window == wb);
     run = &second;
