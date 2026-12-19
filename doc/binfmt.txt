@@ -36,6 +36,7 @@ with or without an ordinary drive letter. The volume's ordinary letter
 remains available where assigned, with a current directory independent of
 U:. V: remains the volume catalogue. A dedicated EFI partition identified
 by the firmware is visible there via its PARTnnn alias.
+Choose a different drive letter for any virtio-9p configuration that used U:.
 
 The welcome screen lists the drives eligible for the system root override.
 Press an offered letter to use that volume for this boot in place of fsroot.

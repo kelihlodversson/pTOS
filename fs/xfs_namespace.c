@@ -236,6 +236,8 @@ LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD devic
 {
     if (!valid_alias(device))
         return EDRIVE;
+    if (alias == ROOTFS_DRIVE)
+        return EACCDN;
     return xfs_bind_drive(alias,mount,device,TRUE);
 }
 

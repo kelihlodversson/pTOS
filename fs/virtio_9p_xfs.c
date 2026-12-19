@@ -8,6 +8,7 @@
 
 #include "portab.h"
 #include "xfs.h"
+#include "rootfs.h"
 #include "vfs_path.h"
 #include "pathconf.h"
 #include "xfs_time.h"
@@ -16,6 +17,10 @@
 #include "kprint.h"
 #include "string.h"
 #include "virtio_9p.h"
+
+#if CONF_VIRTIO_9P_DRIVE == ROOTFS_DRIVE
+#error Configure CONF_VIRTIO_9P_DRIVE on another letter. U: is the system root.
+#endif
 
 #define V9P_MAX_NAME       255
 #define V9P_O_CREAT        0100UL
