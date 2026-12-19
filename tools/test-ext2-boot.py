@@ -105,12 +105,12 @@ def make_ext2(work, blocksize, inode_size, revision, program):
     return volume
 
 
-def boot_command(args, work, disk, serial, protected):
+def boot_command(args, work, disk, serial, protected, keyboard=False):
     if args.target == "hatari":
         return [os.environ.get("HATARI", "hatari"), "--tos", str(args.kernel), "--machine", "falcon",
                 "--cpulevel", "4", "--memsize", "14", "--dsp", "none", "--sound", "off",
                 "--mmu", "on", "--monitor", "vga", "--ide-master", str(disk), "--conout", "2",
-                "--fast-forward", "on", "--natfeats", "on", "--log-level", "warn"]
+                "--fast-forward", "on", "--natfeats", "on", "--confirm-quit", "off", "--log-level", "warn"]
     if args.target == "x32":
         ovmf = Path(os.environ.get("OVMF_DIR", "/usr/share/OVMF"))
         variables = work / "vars.fd"
@@ -131,9 +131,22 @@ def boot_command(args, work, disk, serial, protected):
                     "-device", "virtio-blk-device,drive=hdro"]
         cmd += ["-drive", f"file={disk},format=raw,if=none,id=hd0",
                 "-device", "virtio-blk-device,drive=hd0"]
+        if keyboard:
+            cmd += ["-device", "virtio-keyboard-device"]
     if os.environ.get("QEMU_DATA_DIR"):
         cmd += ["-L", os.environ["QEMU_DATA_DIR"]]
     return cmd + ["-nic", "none", "-monitor", "none", "-display", "none", "-serial", f"file:{serial}"]
+
+
+def stop_machine(machine):
+    if machine.poll() is not None:
+        return
+    machine.terminate()
+    try:
+        machine.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        machine.kill()
+        machine.wait()
 
 
 def probe(args, work, blocksize, inode_size, revision):
@@ -192,15 +205,15 @@ def probe(args, work, blocksize, inode_size, revision):
         terminal = stream if args.target == "hatari" else None
         with subprocess.Popen(boot_command(args, work, disk, serial, protected), env=env,
                               stdout=terminal, stderr=terminal) as machine:
-            deadline = time.monotonic() + (180 if terminal else 60)
-            while machine.poll() is None and time.monotonic() < deadline:
-                output = serial.read_bytes()
-                if b"Native ext2: FAIL" in output or (terminal and b"System halted" in output):
-                    break
-                time.sleep(0.1)
-            if machine.poll() is None:
-                machine.terminate()
-            machine.wait(timeout=10)
+            try:
+                deadline = time.monotonic() + (180 if terminal else 60)
+                while machine.poll() is None and time.monotonic() < deadline:
+                    output = serial.read_bytes()
+                    if b"Native ext2: FAIL" in output or (terminal and b"System halted" in output):
+                        break
+                    time.sleep(0.1)
+            finally:
+                stop_machine(machine)
     result = serial.read_text(errors="replace") if serial.is_file() else ""
     if "Native ext2: PASS" not in result:
         raise SystemExit(result + "\nMissing native ext2 success marker")
@@ -394,8 +407,8 @@ def probe_system_root(args, work, case):
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
     with serial.open("wb") as stream:
         terminal = stream if args.target == "hatari" else None
-        command = boot_command(args, work, disk, serial, None)
         qmp = case == "override"
+        command = boot_command(args, work, disk, serial, None, keyboard=qmp)
         if qmp:
             command += ["-qmp", "stdio"]
         with subprocess.Popen(command, env=env, stdin=subprocess.PIPE if qmp else None,
@@ -410,9 +423,7 @@ def probe_system_root(args, work, case):
                         break
                     time.sleep(0.1)
             finally:
-                if machine.poll() is None:
-                    machine.terminate()
-                machine.wait(timeout=10)
+                stop_machine(machine)
     output = serial.read_bytes()
     if expected not in output or b"Native system root: FAIL" in output:
         raise SystemExit(output.decode(errors="replace") + f"\nSystem root {case} failed")
@@ -431,7 +442,9 @@ def main():
     if args.root_only:
         cases = ["separate", "reordered", "missing", "fallback", "duplicate"]
         if args.target == "x32":
-            cases.extend(("esp", "gpt", "ordinary", "override"))
+            cases.extend(("esp", "gpt", "ordinary"))
+        if args.target != "hatari":
+            cases.append("override")
         for case in cases:
             with tempfile.TemporaryDirectory(prefix="ptos-system-root-") as directory:
                 probe_system_root(args, Path(directory), case)
