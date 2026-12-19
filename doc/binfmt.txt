@@ -46,11 +46,12 @@ The override leaves the boot volume and the source of PTOS.INI unchanged.
 U: and V: are reserved and cannot be selected. The pt/login profile keeps
 root selection under the administrator's boot configuration.
 
-An invalid or duplicate setting or an ambiguous UUID stops startup. A
-missing or unmountable configured root stops startup unless root_fallback
-is set to boot. That choice uses the boot volume identified above. The
-default is none. A login profile also checks that the selected root is ext2
-and that its root directory is owned by root and protected from other writers.
+Malformed section headers, invalid or duplicate root settings, and
+ambiguous UUIDs stop automatic startup. A missing or unmountable configured
+root stops startup unless root_fallback is set to boot. That choice uses
+the boot volume identified above. The default is none. A login profile
+also checks that the selected root is ext2 and that its root directory is
+owned by root and protected from other writers.
 
 AUTO, the desktop, the shell, interpreter paths and system libraries are
 loaded from U:. The BIOS boot drive number remains available to applications

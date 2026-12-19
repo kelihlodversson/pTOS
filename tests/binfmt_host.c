@@ -275,6 +275,10 @@ static void system_root_settings(void)
     assert(reports == 1 && registry.root.invalid && !registry.root.specified);
     parse("[filesystem]\nfsrot=uuid:550e8400-e29b-41d4-a716-446655440000\n");
     assert(reports == 1 && registry.root.invalid && !registry.root.specified);
+    parse("[filesystem\nfsroot=uuid:550e8400-e29b-41d4-a716-446655440000\n");
+    assert(reports == 2 && registry.root.invalid && !registry.root.specified);
+    parse("[filesystem] extra\n");
+    assert(reports == 1 && registry.root.invalid);
 }
 
 int main(void)

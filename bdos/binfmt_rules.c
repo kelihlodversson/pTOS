@@ -245,11 +245,19 @@ static void section(BINFMT_PARSER *p, char *s, ULONG line)
     p->section = -1;       /* a bad header never reuses the preceding section */
     p->key_count = 0;
     end = strchr(s, ']');
-    if (!end || *trim(end + 1)) { diagnostic(p, line, "malformed section header"); return; }
+    if (!end || *trim(end + 1)) {
+        p->registry->root.invalid = TRUE;
+        diagnostic(p, line, "malformed section header");
+        return;
+    }
     *end = 0;
     name = trim(s + 1);
     n = strlen(name);
-    if (!n) { diagnostic(p, line, "empty section name"); return; }
+    if (!n) {
+        p->registry->root.invalid = TRUE;
+        diagnostic(p, line, "empty section name");
+        return;
+    }
     if (equal(name,"filesystem")) {
         p->section = INI_FILESYSTEM;
         return;
@@ -295,7 +303,7 @@ void binfmt_config_line(BINFMT_PARSER *p, char *line, ULONG length, BOOL overlon
     s = line;
     while (space(*s)) s++;
     if (overlong || has_nul((const UBYTE *)line, length)) {
-        if (p->section == INI_FILESYSTEM) p->registry->root.invalid = TRUE;
+        if (p->section == INI_FILESYSTEM || *s == '[') p->registry->root.invalid = TRUE;
         if (*s == '[') { binfmt_config_end(p); p->section = -1; }
         invalid(p, lineno, overlong ? "line too long" : "NUL byte in configuration");
         return;
