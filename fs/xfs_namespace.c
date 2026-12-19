@@ -37,7 +37,7 @@
 #include "kheap.h"
 #include "../bdos/process_files.h"
 #include "biosext.h"
-#include "blkdev.h"
+#include "../bios/blkdev.h"
 #include "tosvars.h"    /* for drvbits, same convention as
                                  * bdos/proc.c and bdos/umem.c */
 #include "../bdos/bdosstub.h"   /* for run, same convention as fs/fatfs.c */

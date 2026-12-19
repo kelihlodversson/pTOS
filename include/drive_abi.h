@@ -5,6 +5,6 @@
  * Returns 1 for removable media, 0 for a fixed volume such as V:, or a
  * negative GEMDOS error if the drive cannot be classified. Does not
  * access the medium. */
-#define S_DRIVE_REMOVABLE (-10)
+#define S_DRIVE_REMOVABLE (-11)
 
 #endif
