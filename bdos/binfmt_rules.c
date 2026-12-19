@@ -189,6 +189,7 @@ static void root_setting(BINFMT_PARSER *p, char *line, ULONG lineno)
                 return;
             }
         } else {
+            root->invalid = TRUE;
             diagnostic(p,lineno,"unknown root filesystem setting");
             return;
         }
