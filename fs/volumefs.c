@@ -434,10 +434,16 @@ static long _cdecl volume_free(fcookie *dir, long *geometry)
     return E_OK;
 }
 
+static long _cdecl volume_readlabel(fcookie *dir, char *name, int size)
+{
+    (void)dir;
+    return strlcpy(name,"Volumes",size) < (size_t)size ? E_OK : ERANGE;
+}
+
 static const FILESYS volume_filesys_template = {
     .root = volume_root, .lookup = volume_lookup, .getdev = volume_getdev, .getxattr = volume_stat,
     .opendir = volume_opendir, .readdir = volume_readdir, .rewinddir = volume_rewind,
-    .closedir = volume_closedir, .dfree = volume_free
+    .closedir = volume_closedir, .dfree = volume_free, .readlabel = volume_readlabel
 };
 
 static const struct ptos_xfs_extensions volume_extensions = {

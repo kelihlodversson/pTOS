@@ -36,6 +36,9 @@ of its own. Changing a volume binding, changing a disk label, or detecting
 changed FAT media resets cached V: current directories. Open files keep
 their original file descriptions.
 
+Dreadlabel on V:\ returns the read-only label Volumes. A mounted
+folder reports its own volume's label.
+
 Built-in filesystems can register a root directly under V: during boot.
 The provider's readlabel callback supplies the folder name. The RAM
 filesystem supplies the label ram and appears at V:\ram. See ramfs.txt.

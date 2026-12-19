@@ -120,6 +120,10 @@ LONG xfs_drive_removable(WORD drive)
         return EDRIVE;
 
     if (binding->mount) {
+#if CONF_WITH_VOLUMEFS
+        if (binding->mount == volumefs_mount())
+            return 0;
+#endif
         if (binding->mount != mint_fat_mount()
 #if CONF_WITH_EXT2
             && binding->mount != ext2_mount()
