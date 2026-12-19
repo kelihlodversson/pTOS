@@ -1,6 +1,7 @@
 /* Standard-header shell arguments in isolated dynamically linked children. */
 #define AES_LEGACY_API
 #include <gem.h>
+#include <mint/osbind.h>
 #include "../elf_client.h"
 #include <unistd.h>
 #include "pexecve.h"
@@ -147,6 +148,7 @@ int gem_argv_checks(AESGLOBAL *global, char **envp)
     const char *digits = "0123456789abcdef", *arguments = " '' \"two words\" 'can''t' C:\\test ";
     SHELW extended = { command,0,0,NULL,custom,0,0 };
     short pid;
+    short drive;
     unsigned pass, i, at;
     uint32_t value;
     for (pass = 0; pass < 3; pass++) {
@@ -178,6 +180,9 @@ int gem_argv_checks(AESGLOBAL *global, char **envp)
     VERIFY(pid > 0 && completed(pid,0x68,global) == 0);
     long_arg[0] = 'y'; only[5] = 'c';
     custom_args[1] = "read-empty";
+    drive = Dgetdrv();
+    Dsetdrv('C' - 'A');
+    VERIFY(Dgetdrv() == 'C' - 'A');
     VERIFY(set_directory("C:\\APPS") == 0);
     pid = launch_direct("GEMCHILD.PRG",custom_args,no_env);
     VERIFY(set_directory("C:\\") == 0);
@@ -187,6 +192,8 @@ int gem_argv_checks(AESGLOBAL *global, char **envp)
     pid = launch_with_directory("GEMCHILD.PRG","C:\\WORK",short_args,no_env);
     VERIFY(set_directory("C:\\") == 0);
     VERIFY(pid > 0 && gem_wait_child_flags(pid,0) == (int32_t)(((uint32_t)pid << 16) | 0x69));
+    Dsetdrv(drive);
+    VERIFY(Dgetdrv() == drive);
     (void)write(1,"x32 GEM shell vectors: PASS\r\n",29);
     return 0;
 }

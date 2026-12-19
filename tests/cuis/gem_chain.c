@@ -78,7 +78,7 @@ int gem_chain_client(int argc, char **argv)
         VERIFY(appl_write(parent,sizeof(message),message) == 1);
         return 0;
     }
-    VERIFY(call(1,0x3b,(uintptr_t)"C:\\APPS",0,0,0) == 0);
+    VERIFY(call(1,0x3b,(uintptr_t)"U:\\APPS",0,0,0) == 0);
     VERIFY(shel_put("PEND",4) == 1);
     if (role == 'o' || role == 'p' || role == 'q') {
         output = call(1,0x3c,(uintptr_t)"C:\\WORK\\CHAIN.OUT",0,0,0);
@@ -94,7 +94,7 @@ int gem_chain_client(int argc, char **argv)
         SHELW extended = { "C:\\APPS\\CHAIN.PRG",0,0,role == 'z' ? "C:\\WORK" : NULL,(char *)1,0,0 };
         char *chain_args[] = { "deferred child", target+1, NULL };
         if (role == 'z') target[1] = 'k';
-        else VERIFY(call(1,0x3b,(uintptr_t)"C:\\WORK",0,0,0) == 0);
+        else VERIFY(call(1,0x3b,(uintptr_t)"U:\\WORK",0,0,0) == 0);
         VERIFY(shel_writeve(SWM_LAUNCHNOW|SW_DEFDIR,GEMAPP,SHW_CHAIN,&extended,chain_args,NULL) == 1);
         extended.defdir = "C:\\MISSING";
         VERIFY(!shel_write(SWM_LAUNCHNOW|SW_DEFDIR,GEMAPP,SHW_CHAIN,&extended,target));
@@ -113,7 +113,7 @@ int gem_chain_client(int argc, char **argv)
     if (role == 'j') VERIFY(call(1,0x41,(uintptr_t)"C:\\APPS\\DELETED.PRG",0,0,0) == 0);
     VERIFY(shel_envrn(&value,"CHAIN_ENV=") == 1 && value && equal(value,"original"));
     *value = 'M'; /* The successor must keep the already copied environment. */
-    VERIFY(call(1,0x3b,(uintptr_t)"C:\\WORK",0,0,0) == 0);
+    VERIFY(call(1,0x3b,(uintptr_t)"U:\\WORK",0,0,0) == 0);
     VERIFY(evnt_timer(20) == 1 && shel_get(state,4) == 1 && equal(state,"PEND"));
     VERIFY(appl_exit() == 1 && call(1,0xff,0,0,0,0) == 0);
     me = appl_init(); VERIFY(me > 0);
