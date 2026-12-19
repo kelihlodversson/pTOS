@@ -97,6 +97,19 @@ LONG mint_fat_check(const fcookie *cookie) { CHECK(cookie->fs); return E_OK; }
 #if XFS_BIO_PARTITION_SLOTS
 static BOOL private_media_present;
 
+LONG xfs_bio_check_media(WORD drive)
+{
+    return drive == BLKDEVNUM && private_media_present ? E_OK : E_CHNG;
+}
+
+#if CONF_WITH_GPT_SUPPORT
+static const UBYTE test_partition_guid[16] = { 1 };
+BOOL xfs_bio_mounted_guid_matches(WORD drive, const UBYTE guid[16])
+{
+    return drive == BLKDEVNUM && private_media_present && !memcmp(guid,test_partition_guid,16);
+}
+#endif
+
 LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *volume)
 {
     CHECK(!probe);
@@ -416,7 +429,7 @@ static void test_drive_removability(void)
     CHECK(xfs_drive_removable(ROOTFS_DRIVE) == EDRIVE);
     CHECK(root_calls == before);
 
-    CHECK(xfs_bind_system_root(2,FALSE) == E_OK && xfs_alias_drive(22, 3) == E_OK);
+    CHECK(xfs_bind_system_root(2,FALSE,NULL) == E_OK && xfs_alias_drive(22, 3) == E_OK);
     CHECK(xfs_rebind_drive(23, &second_mount, 3) == E_OK);
     before = root_calls;
     CHECK(xfs_drive_removable(ROOTFS_DRIVE) == 0);
@@ -427,7 +440,18 @@ static void test_drive_removability(void)
           xfs_unbind_drive(23) == E_OK);
 #if XFS_BIO_PARTITION_SLOTS
     private_media_present = TRUE;
-    CHECK(xfs_bind_system_root(BLKDEVNUM,TRUE) == E_OK);
+#if CONF_WITH_GPT_SUPPORT
+    {
+        static const UBYTE wrong_guid[16] = { 2 };
+
+        CHECK(xfs_bind_system_root(BLKDEVNUM,TRUE,wrong_guid) == E_CHNG);
+        CHECK(!xfs_system_root_present());
+        CHECK(xfs_bind_system_root(BLKDEVNUM,TRUE,test_partition_guid) == E_OK);
+        CHECK(xfs_bind_system_root(BLKDEVNUM,TRUE,wrong_guid) == E_CHNG);
+    }
+#else
+    CHECK(xfs_bind_system_root(BLKDEVNUM,TRUE,NULL) == E_OK);
+#endif
     CHECK(xfs_drive_removable(ROOTFS_DRIVE) == 1);
     private_media_present = FALSE;
     xfs_invalidate_fat_drive(BLKDEVNUM);
@@ -581,7 +605,7 @@ static void test_system_root_binding(void)
     CHECK(xfs_open_boot_config(3,FALSE) == EFILNF && last_device == 2);
     CHECK(xfs_open_boot_config(3,TRUE) == EFILNF && last_device == 3);
     lookup_error = 0;
-    CHECK(xfs_bind_system_root(3,TRUE) == E_OK);
+    CHECK(xfs_bind_system_root(3,TRUE,NULL) == E_OK);
     CHECK(xfs_rebind_drive(ROOTFS_DRIVE,&second_mount,3) == EACCDN);
     CHECK(xfs_do_chdir("U:/SUB") == E_OK && last_device == 3);
     xfs_invalidate_fat_drive(3);

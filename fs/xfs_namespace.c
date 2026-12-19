@@ -219,9 +219,32 @@ LONG xfs_sync_providers(void)
 
 static void xfs_retire_alias_cwds(WORD alias, ULONG generation);
 
+static LONG xfs_check_root_uuid(WORD device, const XFS_DIRREF *root, const UBYTE uuid[16])
+{
+    LONG rc = xfs_bio_check_media(device);
+
+    if (rc < 0)
+        return rc;
+#if CONF_WITH_GPT_SUPPORT
+    if (xfs_bio_mounted_guid_matches(device,uuid))
+        return E_OK;
+#endif
+#if CONF_WITH_EXT2
+    if (ext2_mounted_uuid_matches(ptos_xfs_dir_cookie(root),uuid))
+        return E_OK;
+#else
+    (void)root;
+#if !CONF_WITH_GPT_SUPPORT
+    (void)uuid;
+#endif
+#endif
+    return E_CHNG;
+}
+
 /* Each alias is bound to a provider and physical device. The binding
  * owns no driver cookie, so removing it cannot revoke an open file. */
-static LONG xfs_bind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD device, BOOL probe)
+static LONG xfs_bind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD device,
+                           BOOL probe, const UBYTE uuid[16])
 {
     XFS_ALIAS old;
     XFS_DIRREF root;
@@ -238,7 +261,7 @@ static LONG xfs_bind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD 
 #endif
 
     old = xfs_aliases[alias];
-    if (old.mount == mount && old.device == device)
+    if (!uuid && old.mount == mount && old.device == device)
         return E_OK;
     if (old.generation == UINT32_MAX)
         return ERANGE;
@@ -251,11 +274,15 @@ static LONG xfs_bind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD 
             return EACCDN;
     }
 
-    if (probe) {
+    if (probe || uuid) {
         rc = xfs_root(mount, device, &root);
         if (rc < 0)
             return rc;
+        if (uuid)
+            rc = xfs_check_root_uuid(device,&root,uuid);
         xfs_release_directory(&root);
+        if (rc < 0)
+            return rc;
     }
     if (xfs_aliases[alias].generation != old.generation)
         return E_CHNG;
@@ -276,12 +303,13 @@ LONG xfs_rebind_drive(WORD alias, const struct ptos_xfs_mount *mount, WORD devic
         return EDRIVE;
     if (alias == ROOTFS_DRIVE)
         return EACCDN;
-    return xfs_bind_drive(alias,mount,device,TRUE);
+    return xfs_bind_drive(alias,mount,device,TRUE,NULL);
 }
 
-static LONG xfs_install_root(const struct ptos_xfs_mount *mount, WORD device, BOOL require_media)
+static LONG xfs_install_root(const struct ptos_xfs_mount *mount, WORD device, BOOL require_media,
+                             const UBYTE uuid[16])
 {
-    LONG rc = xfs_bind_drive(ROOTFS_DRIVE,mount,device,require_media);
+    LONG rc = xfs_bind_drive(ROOTFS_DRIVE,mount,device,require_media,uuid);
     if (rc == E_OK) {
         root_requires_media = require_media;
         root_detached = FALSE;
@@ -289,11 +317,11 @@ static LONG xfs_install_root(const struct ptos_xfs_mount *mount, WORD device, BO
     return rc;
 }
 
-LONG xfs_bind_system_root(WORD device, BOOL require_media)
+LONG xfs_bind_system_root(WORD device, BOOL require_media, const UBYTE uuid[16])
 {
     if (device < 0 || device >= XFS_BIO_DEVICE_COUNT)
         return EDRIVE;
-    return xfs_install_root(xfs_block_mount(device),device,require_media);
+    return xfs_install_root(xfs_block_mount(device),device,require_media,uuid);
 }
 
 LONG xfs_bind_root_alias(WORD alias, BOOL require_media)
@@ -304,8 +332,8 @@ LONG xfs_bind_root_alias(WORD alias, BOOL require_media)
         return EDRIVE;
     source = xfs_alias(alias);
     if (!source.mount)
-        return xfs_bind_system_root(alias,require_media);
-    return xfs_install_root(source.mount,source.device,require_media);
+        return xfs_bind_system_root(alias,require_media,NULL);
+    return xfs_install_root(source.mount,source.device,require_media,NULL);
 }
 
 BOOL xfs_system_root_present(void)

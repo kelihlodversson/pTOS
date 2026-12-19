@@ -11,7 +11,7 @@ static inline BOOL rootfs_visible(LONG drives)
     return drives >= 0 && (drives & (1UL << ROOTFS_DRIVE));
 }
 
-LONG xfs_bind_system_root(WORD device, BOOL require_media);
+LONG xfs_bind_system_root(WORD device, BOOL require_media, const UBYTE uuid[16]);
 LONG xfs_bind_root_alias(WORD alias, BOOL require_media);
 BOOL xfs_system_root_present(void);
 

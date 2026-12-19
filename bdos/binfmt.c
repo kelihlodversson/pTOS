@@ -123,7 +123,7 @@ static LONG root_device(const UBYTE uuid[16])
 #endif
     for (drive = 2; drive < limit; drive++) {
         XFS_BIO_VOLUME volume;
-        BOOL matches = FALSE;
+        LONG matches = 0;
 
         if (xfs_bio_volume(drive,FALSE,&volume) < 0)
             continue;
@@ -132,7 +132,9 @@ static LONG root_device(const UBYTE uuid[16])
 #endif
 #if CONF_WITH_EXT2
         if (!matches)
-            matches = ext2_uuid_matches(drive,uuid);
+            matches = ext2_probe_uuid(drive,uuid);
+        if (matches < 0)
+            return matches;
 #endif
         if (matches) {
             if (match >= 0)
@@ -159,7 +161,7 @@ LONG binfmt_bind_system_root(WORD override, BOOL require_ext2)
             kcprintf("PTOS.INI: fsroot UUID is ambiguous\n");
             return device;
         }
-        if (device < 0 && !root->fallback)
+        if (device == E_CHNG || (device < 0 && !root->fallback))
             return device;
     } else if (require_ext2) {
         device = default_bootdev;
@@ -174,8 +176,9 @@ LONG binfmt_bind_system_root(WORD override, BOOL require_ext2)
             return EMEDIA;
         }
 #endif
-        rc = xfs_bind_system_root(device,root->specified || require_ext2);
-        if (rc == E_OK || !root->specified || !root->fallback)
+        rc = xfs_bind_system_root(device,root->specified || require_ext2,
+                                  root->specified ? root->uuid : NULL);
+        if (rc == E_OK || rc == E_CHNG || !root->specified || !root->fallback)
             return rc;
     }
     kcprintf("PTOS.INI: fsroot unavailable, using the boot volume\n");
@@ -185,7 +188,7 @@ LONG binfmt_bind_system_root(WORD override, BOOL require_ext2)
         return EMEDIA;
     }
 #endif
-    return config_is_physical ? xfs_bind_system_root(config_device,TRUE) :
+    return config_is_physical ? xfs_bind_system_root(config_device,TRUE,NULL) :
                                 xfs_bind_root_alias(config_device,TRUE);
 }
 

@@ -1192,7 +1192,7 @@ void biosmain(void)
         root_status = firmware_boot;
     else if (firmware_boot >= BLKDEVNUM &&
              (bootdev < 0 || bootdev >= BLKDEVNUM || !blkdev_avail(bootdev)))
-        root_status = xfs_bind_system_root(firmware_boot,FALSE);
+        root_status = xfs_bind_system_root(firmware_boot,FALSE,NULL);
     else
         root_status = xfs_bind_root_alias(bootdev,FALSE);
 #endif
