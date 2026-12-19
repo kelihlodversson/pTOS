@@ -91,15 +91,21 @@ static void capture_boot_partition(EFI_BOOT_SERVICES *bs, EFI_HANDLE device)
         /* UEFI Media Hard Drive device path node. Fields are byte-packed. */
         if (path[0] == 4 && path[1] == 1 && length == 42) {
             UQUAD start, size;
+            UBYTE signature_type = path[41];
 
+            efi_boot_partition.present = TRUE;
             copy_bytes(&start,path + 8,8);
             copy_bytes(&size,path + 16,8);
+            /* A PC-AT device path may omit its MBR signature. */
+            if (!signature_type && path[40] == 1)
+                signature_type = 1;
             if (start <= UINT32_MAX && size && size <= UINT32_MAX &&
-                (path[41] == 1 || path[41] == 2)) {
+                (signature_type == 1 || signature_type == 2)) {
                 efi_boot_partition.start = start;
                 efi_boot_partition.size = size;
-                efi_boot_partition.signature_type = path[41];
-                copy_bytes(efi_boot_partition.signature,path + 24,16);
+                efi_boot_partition.signature_type = signature_type;
+                if (path[41])
+                    copy_bytes(efi_boot_partition.signature,path + 24,16);
             }
             return;
         }

@@ -19,6 +19,7 @@ BOOL xfs_system_root_present(void);
 typedef struct {
     ULONG start, size;
     UBYTE signature[16], signature_type;
+    BOOL present;
 } EFI_BOOT_PARTITION;
 
 extern EFI_BOOT_PARTITION efi_boot_partition;

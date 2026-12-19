@@ -105,7 +105,7 @@ def make_ext2(work, blocksize, inode_size, revision, program):
     return volume
 
 
-def boot_command(args, work, disk, serial, protected, keyboard=False):
+def boot_command(args, work, disk, serial, second_disk, keyboard=False):
     if args.target == "hatari":
         return [os.environ.get("HATARI", "hatari"), "--tos", str(args.kernel), "--machine", "falcon",
                 "--cpulevel", "4", "--memsize", "14", "--dsp", "none", "--sound", "off",
@@ -119,6 +119,8 @@ def boot_command(args, work, disk, serial, protected, keyboard=False):
                "-drive", f"if=pflash,readonly=on,format=raw,file={ovmf / 'OVMF_CODE_4M.fd'}",
                "-drive", f"if=pflash,format=raw,file={variables}",
                "-drive", f"format=raw,file={disk}"]
+        if second_disk:
+            cmd += ["-drive", f"format=raw,file={second_disk}"]
     else:
         machine = (["qemu-system-arm", "-M", "virt,highmem=off", "-cpu", "cortex-a7"]
                    if args.target == "arm" else ["qemu-system-m68k", "-M", "virt", "-cpu", "m68040"])
@@ -126,8 +128,8 @@ def boot_command(args, work, disk, serial, protected, keyboard=False):
                          "-global", "virtio-mmio.force-legacy=false"]
         # The virt machines scan automatically assigned MMIO slots in
         # reverse order. Keep the four-partition boot disk first.
-        if protected:
-            cmd += ["-drive", f"file={protected},format=raw,if=none,id=hdro,readonly=on",
+        if second_disk:
+            cmd += ["-drive", f"file={second_disk},format=raw,if=none,id=hdro,readonly=on",
                     "-device", "virtio-blk-device,drive=hdro"]
         cmd += ["-drive", f"file={disk},format=raw,if=none,id=hd0",
                 "-device", "virtio-blk-device,drive=hd0"]
@@ -330,10 +332,12 @@ def probe_system_root(args, work, case):
     (boot / "ROOTBOOT.DAT").write_bytes(b"b")
     selected = absent_uuid if case in ("missing", "fallback") else root_uuid
     fallback = "boot" if case in ("fallback", "duplicate") else "none"
-    (boot / "PTOS.INI").write_text(f"[filesystem]\nfsroot = uuid:{selected}\nroot_fallback = {fallback}\n"
-                                  "[fat]\nuid = 42\n")
+    settings = f"[filesystem]\nfsroot = uuid:{selected}\nroot_fallback = {fallback}\n[fat]\nuid = 42\n"
+    if case == "oversized-config":
+        settings = "; padding\n" * 6554 + settings
+    (boot / "PTOS.INI").write_text(settings)
     (system / "PTOS.INI").write_text("[filesystem]\nfsroot = invalid\n")
-    marker = {"esp": b"C", "gpt": b"C", "reordered": b"E", "ordinary": b"E"}.get(case, b"D")
+    marker = {"esp": b"C", "unsigned-esp": b"C", "gpt": b"C", "reordered": b"E", "ordinary": b"E"}.get(case, b"D")
     (system / "ROOTBOOT.DAT").write_bytes(marker)
     (system / "SUB").mkdir()
     if args.target == "x32":
@@ -360,8 +364,8 @@ def probe_system_root(args, work, case):
         checked("mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-U", absent_uuid, "-d", system, volume)
         image_parts.append(volume.read_bytes())
     elif case == "ordinary":
-        # Firmware boot is a regular FAT partition on D:. C: has a different
-        # PTOS.INI so reading the first BIOS drive cannot pass the test.
+        # Firmware boots from an unsigned MBR's regular FAT partition on D:.
+        # C: has a different PTOS.INI to catch a fallback to the first drive.
         distractor = work / "PTOS.INI"
         distractor.write_text("[filesystem]\nfsroot = invalid\n")
         other = work / "other.img"
@@ -372,8 +376,6 @@ def probe_system_root(args, work, case):
             shutil.copyfileobj(source, image)
             root_start = image.tell()
             image.write(root)
-            image.seek(440)
-            image.write(struct.pack("<I", 0x50544f53))
             image.seek(446)
             image.write(struct.pack("<4xB3xII", 0x0e, other_start // 512, (root_start - other_start) // 512))
             image.write(struct.pack("<B3xB3xII", 0x80, 0x0e, 2048, other_start // 512 - 2048))
@@ -386,19 +388,27 @@ def probe_system_root(args, work, case):
         image.seek(462)
         for index in range(len(image_parts)):
             image.write(struct.pack("<4xB3xII", 0x83, (start + index * size) // 512, size // 512))
-        if case == "esp":
-            image.seek(440)
-            image.write(struct.pack("<I", 0x50544f53))
+        if case in ("esp", "unsigned-esp"):
+            if case == "esp":
+                image.seek(440)
+                image.write(struct.pack("<I", 0x50544f53))
             image.seek(450)
             image.write(b"\xef")
         elif case == "gpt":
             write_root_gpt(image, start // 512, size // 512, root_uuid)
+    duplicate_boot = None
+    if case == "duplicate-boot":
+        duplicate_boot = work / "duplicate.img"
+        shutil.copyfile(disk, duplicate_boot)
     serial = work / "boot.log"
     expected = {
         "fallback": b"Native system root: fallback PASS",
         "missing": b"System root: cannot mount U:",
+        "oversized-config": b"System root: cannot mount U:",
+        "duplicate-boot": b"System root: cannot mount U:",
         "duplicate": b"fsroot UUID is ambiguous",
         "esp": b"Native system root: drive C PASS",
+        "unsigned-esp": b"Native system root: drive C PASS",
         "gpt": b"Native system root: drive C PASS",
         "reordered": b"Native system root: drive E PASS",
         "override": b"Native system root: drive E PASS",
@@ -408,7 +418,7 @@ def probe_system_root(args, work, case):
     with serial.open("wb") as stream:
         terminal = stream if args.target == "hatari" else None
         qmp = case == "override"
-        command = boot_command(args, work, disk, serial, None, keyboard=qmp)
+        command = boot_command(args, work, disk, serial, duplicate_boot, keyboard=qmp)
         if qmp:
             command += ["-qmp", "stdio"]
         with subprocess.Popen(command, env=env, stdin=subprocess.PIPE if qmp else None,
@@ -425,7 +435,9 @@ def probe_system_root(args, work, case):
             finally:
                 stop_machine(machine)
     output = serial.read_bytes()
-    if expected not in output or b"Native system root: FAIL" in output:
+    detail = {"oversized-config": b"PTOS.INI: configuration discarded",
+              "duplicate-boot": b"BOOT: cannot identify the firmware partition"}.get(case, expected)
+    if expected not in output or detail not in output or b"Native system root: FAIL" in output:
         raise SystemExit(output.decode(errors="replace") + f"\nSystem root {case} failed")
     print(f"Native system root {args.target}, {case}: PASS")
 
@@ -440,9 +452,9 @@ def main():
     parser.add_argument("--root-only", action="store_true", help="test BOOT and U: system root selection")
     args = parser.parse_args()
     if args.root_only:
-        cases = ["separate", "reordered", "missing", "fallback", "duplicate"]
+        cases = ["separate", "reordered", "missing", "fallback", "duplicate", "oversized-config"]
         if args.target == "x32":
-            cases.extend(("esp", "gpt", "ordinary"))
+            cases.extend(("esp", "unsigned-esp", "gpt", "ordinary", "duplicate-boot"))
         if args.target != "hatari":
             cases.append("override")
         for case in cases:

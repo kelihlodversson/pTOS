@@ -72,6 +72,7 @@ void binfmt_boot_init(WORD device, BOOL physical)
     handle = xfs_open_boot_config(device,physical);
     if (handle == EFILNF || handle == EPTHNF) return;
     if (handle < 0) {
+        registry.root.invalid = physical || handle == ENSMEM;
         kcprintf("PTOS.INI: cannot open boot configuration (%ld)\n", (long)handle);
         return;
     }
@@ -106,7 +107,7 @@ done:
     if (rc < 0) {
         registry.count = 0;
         registry.fat = registry.ramfs = (PTOS_FS_DEFAULTS){0};
-        registry.root.invalid |= registry.root.specified;
+        registry.root.invalid = TRUE;
         kcprintf("PTOS.INI: configuration discarded (%ld)\n", (long)rc);
     }
     release(work);

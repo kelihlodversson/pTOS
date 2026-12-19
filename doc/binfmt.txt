@@ -14,11 +14,13 @@ Read exactly \PTOS.INI from the boot volume before selecting the system root
 or starting any console, AUTO or user program. A C: boot reads C:\PTOS.INI,
 a D: boot reads D:\PTOS.INI. On UEFI, a partition identity from the firmware
 boot path can locate either an ordinary boot partition or a dedicated EFI
-System Partition.
+System Partition. On an unsigned MBR disk, the firmware partition geometry
+must identify a single volume for automatic startup.
 When boot uses a logical drive, configuration follows its XFS binding.
 The current drive and working directory are not searched. A missing file is
-normal. An unreadable or oversized file produces a diagnostic and installs no
-configured handlers. Shebangs remain available without a configuration file.
+normal. A discarded configuration file stops automatic root selection and
+installs no configured handlers. Shebangs remain available without a
+configuration file.
 
 System root
 -----------

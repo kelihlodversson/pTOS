@@ -1132,6 +1132,8 @@ void biosmain(void)
     firmware_boot = boot_firmware_device();
     if (firmware_boot >= 0 && firmware_boot < BLKDEVNUM)
         bootdev = firmware_boot;
+    if (firmware_boot < 0 && firmware_boot != EDRIVE)
+        kcprintf("BOOT: cannot identify the firmware partition (%d)\n",firmware_boot);
 
 #if CONF_WITH_ROM_DATA_TEST
     rom_data_test();
@@ -1184,7 +1186,10 @@ void biosmain(void)
 #endif
     root_status = binfmt_bind_system_root(root_override,CONF_WITH_PT_LOGIN);
 #else
-    root_status = xfs_bind_root_alias(root_override < 0 ? bootdev : root_override,FALSE);
+    if (root_override < 0 && firmware_boot < 0 && firmware_boot != EDRIVE)
+        root_status = firmware_boot;
+    else
+        root_status = xfs_bind_root_alias(root_override < 0 ? bootdev : root_override,FALSE);
 #endif
     if (root_status < 0) {
         kcprintf("System root: cannot mount U: (%ld)\n",(long)root_status);

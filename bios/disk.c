@@ -54,12 +54,11 @@ static BOOL scan_efi_boot;
 
 static BOOL efi_boot_matches(ULONG start, ULONG size, const UBYTE *signature, UBYTE signature_type)
 {
-    static const UBYTE empty[16];
     unsigned length = signature_type == 1 ? 4 : 16;
 
     return scan_efi_boot && efi_boot_partition.signature_type == signature_type &&
            efi_boot_partition.start == start && efi_boot_partition.size == size &&
-           memcmp(signature,empty,length) && !memcmp(signature,efi_boot_partition.signature,length);
+           !memcmp(signature,efi_boot_partition.signature,length);
 }
 
 static void record_efi_boot(int device)
@@ -87,6 +86,8 @@ static void register_efi_boot(UWORD unit, ULONG start, ULONG size, const UBYTE *
 WORD boot_firmware_device(void)
 {
 #if TRACK_EFI_BOOT_PARTITION
+    if (efi_boot_partition.present && efi_boot_device == EDRIVE)
+        return EUNDEV;
     return efi_boot_device;
 #else
     return EDRIVE;
@@ -975,7 +976,7 @@ static WORD process_dos_mbr(UWORD unit, LONG *devices_available)
                 if (device < 0)
                     return -1;
 #if TRACK_EFI_BOOT_PARTITION
-                if (efi_boot_matches(start+extended_offs,size,mbr_signature,1))
+                if (type != 0x83 && efi_boot_matches(start+extended_offs,size,mbr_signature,1))
                     record_efi_boot(device);
 #endif
                 KINFO((" $%02x", type));
