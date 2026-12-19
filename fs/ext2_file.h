@@ -31,6 +31,7 @@ extern DEVDRV ext2_dev;
 
 long _cdecl ext2_read_at(const FILEPTR *, ULONG, void *, LONG);
 long _cdecl ext2_backing_size(const FILEPTR *, ULONG *);
+void _cdecl ext2_backing_key(const FILEPTR *, const void **, UQUAD *);
 long _cdecl ext2_ioctl_spec(const FILEPTR *, UWORD, XFS_IOCTL_SPEC *);
 long _cdecl ext2_ioctl(FILEPTR *, UWORD, void *, ULONG);
 

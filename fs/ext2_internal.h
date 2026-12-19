@@ -55,6 +55,7 @@ struct cookie
     ushort  rdev;       /* reserved */
 
     FILEPTR *open;      /* linked list of open file ptr (kernel alloc) */
+    UQUAD content_generation; /* version of the bytes used by an executable backing */
 
     ext2_in in;     /* the inode itself */
 

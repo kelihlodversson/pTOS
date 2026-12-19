@@ -44,6 +44,9 @@
 #include "ksched.h"
 #if CONF_WITH_PT_LOGIN
 #include "../bdos/kproc.h"
+#include "../fs/ext2_xfs.h"
+#include "../fs/xfs.h"
+#include "shutdown.h"
 #endif
 #if CONF_WITH_REGRESSION_TESTS
 #include "../tests/first_anchor/contract.h"
@@ -1165,6 +1168,28 @@ void biosmain(void)
 
     Dsetdrv(bootdev);           /* Set boot drive */
     init_default_environment(); /* Build default environment string */
+#if CONF_WITH_PT_LOGIN
+    {
+        char root[] = "A:\\";
+        GEMDOS_STAT64 info;
+        LONG result;
+
+        if (!ext2_partition(bootdev)) {
+            kcprintf("pt/login: the system drive must be ext2\n");
+            goto halt_system;
+        }
+        root[0] += bootdev;
+        result = xfs_do_stat64(root,FALSE,&info);
+        if (result < 0) {
+            kcprintf("pt/login: cannot mount the ext2 system drive (%ld)\n", (long)result);
+            goto halt_system;
+        }
+        if (info.uid || (info.mode & 0022)) {
+            kcprintf("pt/login: the system root must be owned by root and protected from other writers\n");
+            goto halt_system;
+        }
+    }
+#endif
 #if CONF_WITH_BINFMT
     binfmt_boot_init();         /* before early CLI, AUTO or any user program */
     mint_fat_configure(binfmt_fs_defaults(FALSE));
@@ -1234,6 +1259,7 @@ void biosmain(void)
 
 #if CONF_WITH_PT_LOGIN
 halt_system:
+    xshutdown(SHUT_POWER);
 #endif
 #if CONF_WITH_SHUTDOWN
     /* try to shutdown the machine / close the emulator */

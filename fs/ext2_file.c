@@ -243,6 +243,7 @@ static long _cdecl e_write(FILEPTR *f, const char *buf, long bytes)
         done += count;
     }
     if (done) {
+        ext2_note_content_change(c);
         if (pos > le2cpu32(c->in.i_size))
             c->in.i_size = cpu2le32(pos);
         if (p_geteuid())
@@ -307,6 +308,14 @@ long _cdecl ext2_backing_size(const FILEPTR *f, ULONG *size)
     return E_OK;
 }
 
+void _cdecl ext2_backing_key(const FILEPTR *f, const void **identity, UQUAD *generation)
+{
+    const COOKIE *c = (const COOKIE *)f->fc.index;
+
+    *identity = c->s->di && c->s->di->valid ? c : NULL;
+    *generation = c->content_generation;
+}
+
 long _cdecl ext2_ioctl_spec(const FILEPTR *f, UWORD command, XFS_IOCTL_SPEC *spec)
 {
     UNUSED(f);
@@ -338,6 +347,8 @@ long _cdecl ext2_ioctl(FILEPTR *f, UWORD command, void *buffer, ULONG size)
     rc = ext2_zero_gap(c,length);
     if (rc < 0)
         return rc;
+    if ((ULONG)length != le2cpu32(c->in.i_size))
+        ext2_note_content_change(c);
     if (p_geteuid())
         ext2_clear_regular_setid(c);
     c->in.i_size = cpu2le32(length);

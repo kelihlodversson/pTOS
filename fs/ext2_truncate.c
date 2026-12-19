@@ -94,6 +94,8 @@ LONG ext2_truncate(COOKIE *inode, ULONG size)
 
     if (!EXT2_ISREG(mode) && !EXT2_ISDIR(mode) && !EXT2_ISLNK(mode))
         return EACCES;
+    if (EXT2_ISREG(mode) && size != le2cpu32(inode->in.i_size))
+        ext2_note_content_change(inode);
     if (p_geteuid())
         ext2_clear_regular_setid(inode);
     if (EXT2_ISLNK(mode) && le2cpu32(inode->in.i_size) < sizeof(inode->in.i_block) &&

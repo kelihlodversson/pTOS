@@ -1842,6 +1842,7 @@ static const struct ptos_xfs_extensions ext2_extensions = {
     .clone_dir = ext2_clone_dir,
     .component_names = ext2_component_names,
     .backing_size = ext2_backing_size,
+    .backing_key = ext2_backing_key,
     .read_at = ext2_read_at,
     .ioctl_spec = ext2_ioctl_spec,
     .ioctl = ext2_ioctl,

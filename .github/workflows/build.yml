@@ -200,7 +200,8 @@ jobs:
           import kconfiglib
           conf = kconfiglib.Kconfig()
           conf.load_config()
-          for option in ("CONF_WITH_EXT2", "CONF_WITH_SHUTDOWN", "CONF_WITH_REGRESSION_TESTS"):
+          assert conf.syms["CONF_WITH_EXT2"].str_value == "y"
+          for option in ("CONF_WITH_SHUTDOWN", "CONF_WITH_REGRESSION_TESTS"):
               conf.syms[option].set_value("y")
               assert conf.syms[option].str_value == "y", option
           for option in ("CONF_WITH_XFS_BIO_TEST", "CONF_WITH_XFS_TEST", "CONF_WITH_X86_64_MEMTEST"):

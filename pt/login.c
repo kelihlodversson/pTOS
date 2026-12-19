@@ -331,6 +331,7 @@ int main(int argc, char **argv)
         argc != 1 || strlen(argv[0]) < 3 || argv[0][0] < 'A' || argv[0][0] > 'Z' ||
         strcmp(argv[0] + 1, ":\\LOGIN.APP"))
         return 1;
+    Pumask(077);
     drive = argv[0][0];
     login_paths_init(&paths, drive);
     if (appl_init() < 0)

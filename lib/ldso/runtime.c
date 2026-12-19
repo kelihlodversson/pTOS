@@ -121,8 +121,8 @@ static int loaded(OBJECT *o, const unsigned char *ph, uint32_t count, uint32_t b
                           bias, &o->file.object) == DL_OK;
 }
 
-/* Strict 8.3 names give a unique entry in the one trusted FAT directory.
- * Requiring an exact SONAME rejects case-folded aliases. Each process uses
+/* Strict 8.3 names match the uppercase files in the boot library directory.
+ * ELF dependency names still require an exact SONAME. Each process uses
  * its first retained mapping and never reopens that name during discovery.
  * Hash collisions between different canonical names are rejected below. */
 static uint64_t canonical(const char *name, char *out)
@@ -169,7 +169,7 @@ static int acquire(void *context, const char *name, DL_MAPPING *mapping)
             return DL_BAD_ELF;
     path[0] = 'A' + bootdrive; path[1] = ':';
     for (i = 0; DL_LIBDIR[i]; i++) path[i + 2] = DL_LIBDIR[i];
-    for (j = 0; ; j++) { path[i + 2 + j] = name[j]; if (!name[j]) break; }
+    for (j = 0; ; j++) { path[i + 2 + j] = canon[j]; if (!canon[j]) break; }
     o = &objects[used_objects];
     rc = dl_file_open(&o->file, path, name);
     if (rc) return rc;

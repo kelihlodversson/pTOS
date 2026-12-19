@@ -45,8 +45,8 @@ void login_paths_init(struct login_paths *paths, char drive)
     snprintf(paths->backup, sizeof paths->backup, "%c:\\etc\\shadow.old", drive);
 }
 
-/* Check names without following links. The kernel protects the whole directory,
- * including temporary copies of shadow on filesystems with fixed file modes. */
+/* Check account files without following links. The private etc directory
+ * also protects staged copies of shadow. */
 static int account_file(const char *path, long maximum)
 {
     struct stat64 info;

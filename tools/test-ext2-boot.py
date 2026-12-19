@@ -19,9 +19,11 @@ def checked(*args):
     return subprocess.run(args, check=True, capture_output=True, text=True).stdout
 
 
-def make_ext2(work, blocksize, inode_size, revision):
+def make_ext2(work, blocksize, inode_size, revision, program):
     seed = work / "seed"
     seed.mkdir()
+    shutil.copyfile(program, seed / "CHILD.PRG")
+    (seed / "CHILD.PRG").chmod(0o755)
     (seed / "Readme").write_bytes(b"a")
     (seed / "README").write_bytes(b"b")
     (seed / "pre-existing symlink").symlink_to("Readme")
@@ -130,7 +132,7 @@ def boot_command(args, work, disk, serial, protected):
 
 
 def probe(args, work, blocksize, inode_size, revision):
-    volume = make_ext2(work, blocksize, inode_size, revision)
+    volume = make_ext2(work, blocksize, inode_size, revision, args.program)
     immutable = bytearray(volume.read_bytes())
     struct.pack_into("<H", immutable, 1024 + 58, 2)  # EXT2_ERROR_FS forces read-only
     # All free blocks are reserved on this fixture. Dfree must report zero

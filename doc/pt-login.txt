@@ -11,20 +11,31 @@ Hatari boot ptos1024k.img with --machine falcon --cpulevel 4 --mmu on
 the 68040 backend for the executable handoff to EmuDesk.
 
 Boot the corresponding kernel as for the normal external desktop. Install
-the system on the trusted FAT volume assigned to C: at startup.
-Copy pt/login.app to the root as LOGIN.APP, emudesk.prg as EMUDESK.PRG,
-and obj/ldso/runtime/GEMSYS to GEMSYS as for the normal external desktop.
-Place the account files in an ETC directory in the root of that same volume.
-Generate a fresh 32-byte binary etc/login.key on the system preparing the
-boot disk. For example, on a POSIX host:
+the system on the trusted ext2 volume assigned to C: at startup. See
+doc/ext2.txt for supported partition types and filesystem features. On
+UEFI keep BOOTX64.EFI on a FAT EFI System Partition (GPT ESP or MBR type
+0xEF). Put the ext2 system partition before any other ptOS-visible disk
+partitions so ptOS assigns it C:.
 
-    dd if=/dev/urandom of=ETC/LOGIN.KEY bs=32 count=1
+Ext2 names are case-sensitive. Copy pt/login.app to the system root as
+LOGIN.APP, emudesk.prg as EMUDESK.PRG, and obj/ldso/runtime/GEMSYS to GEMSYS
+as for the normal external desktop. Install the system tree as root:root
+with the root directory at mode 0755, and protect it from writes by
+ordinary users. Set LOGIN.APP, EMUDESK.PRG and the ELF interpreter
+(GEMSYS/LIB/<architecture>/LD.SO) executable. Create a lowercase etc
+directory in the root with mode 0700. Use mode 0600 for shadow and login.key
+and at most 0644 for passwd.
+From the mounted ext2 root, use the administrator account to generate a
+fresh 32-byte binary etc/login.key.
+
+    (umask 077; dd if=/dev/urandom of=etc/login.key bs=32 count=1)
 
 The greeter uses this key with the account name and previous hash to derive
 a fresh salt for password changes. Keep it on the protected boot volume.
 
-This profile starts LOGIN.APP directly from C: on every boot. It disables
-boot-drive selection and skips cartridge programs, DMA boot, boot sectors,
+This profile starts LOGIN.APP directly from C: on every boot. It requires
+an ext2 system root owned by root with no group or other write access.
+It disables boot-drive selection and skips cartridge programs, DMA boot, boot sectors,
 AUTO, command boot and the early/recovery CLI.
 Leaving the desktop, cancelling login or encountering a boot/launch
 failure ends the boot session. Reboot for another login. The usual desktop
@@ -46,6 +57,9 @@ field is x. UID and GID are decimal MiNT IDs from 0 to 65534. Root login is
 reserved for offline administration. The home field must be an absolute
 path, accessible after the identity change. A drive prefix selects a
 GEMDOS volume. A leading slash without a drive selects the boot volume.
+Create the home before first login and give it to the account's UID and
+GID. For the example, use owner 1000:100 and mode 0700 on USERS/ALICE, with
+root-owned mode 0755 on USERS.
 The passwd shell field is informational for this graphical login. Start
 EmuDesk from the boot drive.
 
@@ -65,10 +79,9 @@ fields can prevent login entirely. Only UID 0 can set the system clock
 in the login profile. Minimum age and warning days are
 preserved for other account tools. They are unused by the greeter.
 
-The login profile presents the boot FAT volume as root-owned, writable by
-root, with a root-only ETC directory. Name it ETC on disk (the FAT short
-name is used for the permission rule). The same profile restricts raw block
-access to UID 0. Separate FAT data volumes are writable by default and honor
+The login profile uses the Unix owners and mode bits stored on the system
+volume. It restricts raw block access to UID 0. Separate FAT data volumes
+are writable by default and honor
 any FAT permissions configured in PTOS.INI. An appropriately provisioned RAM
 filesystem can also hold writable data. The boot medium and any maintenance
 access to it must be trusted.
@@ -77,7 +90,7 @@ The password update stages and flushes shadow.new, then writes and flushes
 an empty shadow.txn marker before replacing shadow with a separate copy.
 The next login can finish an interrupted update while both reserved files
 are present. Manage passwd and shadow offline. If shadow.old exists from a
-previous greeter build, check the FAT volume and restore a valid shadow file
+previous greeter build, check the system volume and restore a valid shadow file
 offline before removing the old transaction files.
 
 The greeter opens a native AES session through libaes (CUIS input and CDIS

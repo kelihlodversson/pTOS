@@ -67,6 +67,12 @@ mark_inode_dirty (COOKIE *c)
     c->dirty = 1;
 }
 
+INLINE void ext2_note_content_change(COOKIE *inode)
+{
+    if (inode->content_generation != ~(UQUAD)0)
+        inode->content_generation++;
+}
+
 # ifdef EXT2FS_DEBUG
 void    dump_inode_cache    (char *buf, long bufsize);
 # endif

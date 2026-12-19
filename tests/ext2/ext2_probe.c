@@ -149,6 +149,9 @@ static int review_regressions(void)
 
 static int probe(void)
 {
+    static char child_path[] = "D:\\CHILD.PRG";
+    char *child_args[] = {child_path, "ext2-child", NULL};
+    char *child_env[] = {NULL};
     const char *path = "D:\\New Directory\\Written long file.bin";
     const char *renamed = "D:\\renamed.bin";
     const char *linked = "D:\\hardlink.bin";
@@ -162,6 +165,7 @@ static int probe(void)
     unsigned short read_timestamp[2];
 
     CHECK(rollback_probe() == 0);
+    CHECK(Pexecve(0,child_path,child_args,child_env) == 37);
     CHECK(read_byte("D:\\Readme") == 'a');
     CHECK(read_byte("D:\\README") == 'b');
     CHECK(read_byte("D:\\pre-existing symlink") == 'a');
@@ -253,9 +257,13 @@ static int probe(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    int failed = probe();
+    int failed;
+
+    if (argc == 2 && !strcmp(argv[1],"ext2-child"))
+        return 37;
+    failed = probe();
     puts(failed ? "Native ext2: FAIL" : "Native ext2: PASS");
     Shutdown(0);
     return failed;

@@ -1,9 +1,8 @@
 Native ext2 filesystems
 ======================
 
-Enable CONF_WITH_EXT2 in the Filesystems menu. The driver uses the shared
-XFS namespace and BIO block cache on all architectures. It is an opt-in
-option so space-constrained ROM profiles can leave it out.
+The built-in ext2 driver uses the shared XFS namespace and BIO block
+cache on all architectures.
 
 ptOS discovers ext2 on MBR Linux filesystem partitions (type 0x83), Atari
 LNX partitions and Linux filesystem GUID partitions when GPT is enabled.
@@ -55,8 +54,8 @@ mounts, directory iterators and open files. The portable block and inode
 allocation paths, indirect block truncation and clean shutdown are tested
 against e2fsprogs.
 
-Build a native kernel with CONF_WITH_EXT2, CONF_WITH_SHUTDOWN and
-CONF_WITH_REGRESSION_TESTS, then build obj/ext2-probe.prg. Run the independent
+Build a native kernel with CONF_WITH_SHUTDOWN and CONF_WITH_REGRESSION_TESTS,
+then build obj/ext2-probe.prg. Run the independent
 image test with tools/test-ext2-boot.py TARGET KERNEL obj/ext2-probe.prg.
 Use TARGET arm, m68k or x32 for QEMU, or hatari with a Falcon 68040 ROM.
 The test uses mke2fs, debugfs and e2fsck from the host, plus mtools and
