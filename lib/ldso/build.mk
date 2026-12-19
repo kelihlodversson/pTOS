@@ -97,7 +97,7 @@ obj/ldso/test/libleaf.so: tests/ldso_reloc/leaf.c
 obj/ldso/test/libtest.so: tests/ldso_reloc/library.c obj/ldso/test/libleaf.so
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LDSO_CFLAGS) -nostdlib -shared -Wl,--hash-style=sysv,-soname,libtest.so $< -Lobj/ldso/test -lleaf -o $@
 
-obj/ldso/test/probe.so: tests/interp_probe/start.S tests/interp_probe/check.c lib/ldso/launch.h
+obj/ldso/test/probe.so: tests/interp_probe/start.S tests/interp_probe/check.c lib/ldso/startup.h lib/ldso/launch.h
 	@mkdir -p $(@D)
 	$(LDSO_CC) $(LDSO_LDFLAGS) $(LDSO_CFLAGS) -fvisibility=hidden -nostdlib -shared -Wl,--hash-style=sysv,-e,_start -o $@ $(filter %.c %.S,$^)
 
