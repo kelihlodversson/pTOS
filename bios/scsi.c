@@ -319,7 +319,7 @@ void scsi_init(void)
 LONG scsi_ioctl(WORD dev, UWORD ctrl, void *arg)
 {
     LONG rc = ERR;
-    UBYTE *name = arg;
+    DISK_INQUIRY *inquiry = arg;
     ULONG *info = arg;
 
     switch(ctrl) {
@@ -337,8 +337,9 @@ LONG scsi_ioctl(WORD dev, UWORD ctrl, void *arg)
             rc = EUNDEV;                /* we didn't see it */
             break;
         }
-        memcpy(name, inquiry_buffer+8, 24);
-        name[24] = '\0';
+        memcpy(inquiry->name, inquiry_buffer+8, 24);
+        inquiry->name[24] = '\0';
+        inquiry->removable = (inquiry_buffer[1] & INQUIRY_RMB) != 0;
         break;
     case GET_MEDIACHANGE:
         rc = MEDIANOCHANGE;

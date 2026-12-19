@@ -56,11 +56,16 @@ enum bus_number {
                                 /*   [0] capacity (in sectors)        */
                                 /*   [1] sector size (in bytes)       */
 #define GET_DISKNAME        21  /* get name of specified drive:       */
-                                /* arg -> return data (max 40 chars)  */
+                                /* arg -> DISK_INQUIRY                */
 #define GET_MEDIACHANGE     30  /* return status as per Mediach() call*/
                                 /* arg is NULL                        */
 #define CHECK_DEVICE        40  /* determine if device exists         */
                                 /* (not necessarily a hard disk)      */
+
+typedef struct {
+    char name[40];
+    BOOL removable;
+} DISK_INQUIRY;
 
 #if CONF_WITH_ULTRASATAN_CLOCK
 #define ULTRASATAN_GET_FIRMWARE_VERSION 60

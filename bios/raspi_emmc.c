@@ -617,7 +617,8 @@ LONG raspi_emmc_ioctl(UWORD drv,UWORD ctrl,void *arg)
         info[1] = SECTOR_SIZE;
         return E_OK;
     case GET_DISKNAME:
-        sprintf(arg,"%08lx%08lx%08lx%08lx",card.device_id[3], card.device_id[2], card.device_id[1], card.device_id[0]);
+        sprintf(((DISK_INQUIRY *)arg)->name, "%08lx%08lx%08lx%08lx",
+                card.device_id[3], card.device_id[2], card.device_id[1], card.device_id[0]);
         return E_OK;
     case GET_MEDIACHANGE:
         if (card.report_mediach)

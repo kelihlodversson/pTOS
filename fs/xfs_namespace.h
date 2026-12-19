@@ -95,6 +95,7 @@ LONG xfs_do_pathconf(const char *path, WORD which);
 LONG xfs_do_fs_info(const char *path, GEMDOS_FS_INFORMATION *info);
 LONG xfs_sync_providers(void);
 LONG xfs_do_dfree(WORD drv, ULONG *buf);
+LONG xfs_drive_removable(WORD drive);
 LONG xfs_do_mkdir(const char *path);
 LONG xfs_do_rmdir(const char *path);
 LONG xfs_do_chdir(const char *path);

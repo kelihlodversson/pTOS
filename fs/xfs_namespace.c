@@ -37,6 +37,7 @@
 #include "kheap.h"
 #include "../bdos/process_files.h"
 #include "biosext.h"
+#include "blkdev.h"
 #include "tosvars.h"    /* for drvbits, same convention as
                                  * bdos/proc.c and bdos/umem.c */
 #include "../bdos/bdosstub.h"   /* for run, same convention as fs/fatfs.c */
@@ -108,6 +109,29 @@ static XFS_ALIAS xfs_alias(WORD alias)
         binding.device = alias;
     }
     return binding;
+}
+
+LONG xfs_drive_removable(WORD drive)
+{
+    const XFS_ALIAS *binding = &xfs_aliases[drive];
+    WORD device = drive;
+
+    if (!(drvbits & (1UL << drive)))
+        return EDRIVE;
+
+    if (binding->mount) {
+        if (binding->mount != mint_fat_mount()
+#if CONF_WITH_EXT2
+            && binding->mount != ext2_mount()
+#endif
+           )
+            return EINVFN;
+        device = binding->device;
+    }
+
+    if (!(blkdev[device].flags & DEVICE_VALID))
+        return EDRIVE;
+    return (drvrem & (1UL << device)) != 0;
 }
 
 typedef struct {
