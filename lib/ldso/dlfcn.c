@@ -54,7 +54,7 @@ static char upper(char c)
     return c == '/' ? '\\' : c;
 }
 
-/* The only search directory is the architecture's boot library directory.
+/* The only search directory is the architecture's system library directory.
  * Explicit paths may select a driver subdirectory there. Fold case and both
  * GEMDOS separators so a bare library and its full path share one mapping. */
 static const char *library_path(const char *name, char path[PATH_BYTES], int *system)
