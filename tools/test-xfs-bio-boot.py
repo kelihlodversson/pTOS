@@ -229,6 +229,11 @@ def probe(work, bits, size, partition_type):
     with ext2.open("wb") as file:
         file.truncate(4 << 20)
     subprocess.run(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "1024", "-I", "128", ext2], check=True)
+    # VolumeFS may mount the partition while looking up FAT volume labels.
+    # Mark the fixture unclean so the ext2 driver mounts it read-only.
+    with ext2.open("r+b") as file:
+        file.seek(1024 + 58)  # s_state in the ext2 superblock
+        file.write(struct.pack("<H", 2))  # EXT2_ERROR_FS
     fat = work / "vfat.img"
     with fat.open("wb") as file:
         file.truncate(size)

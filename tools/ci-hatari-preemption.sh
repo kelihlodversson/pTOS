@@ -7,11 +7,8 @@ CONFIG_= python3 - <<'PYCONFIG'
 import kconfiglib
 k = kconfiglib.Kconfig()
 k.load_config()
-# The complete native test kernel exceeds the 512-KB image at -O2. Use the
-# existing size profile; retain stack ABI, MMU/FPU and every required probe.
-k.syms['OPTIMIZE_SIZE'].set_value(2)
-assert k.syms['OPTIMIZE_SIZE'].str_value == 'y'
-for name in ('CONF_WITH_EXIT_HANDOFF_TEST',
+# The 68040 kernel with ext2 and all probes needs a larger emulator ROM.
+for name in ('TARGET_1024', 'OPTIMIZE_SIZE', 'CONF_WITH_EXIT_HANDOFF_TEST',
              'CONF_WITH_PRIVATE_CLONE_TEST', 'CONF_WITH_PROCESS_FILES_TEST'):
     k.syms[name].set_value(2)
     assert k.syms[name].str_value == 'y', name
@@ -35,7 +32,7 @@ test -n "$panic"
 for mode in f040a tt040a; do
     halt_args=
     [ "$mode" != tt040a ] || halt_args="--halt $halt --panic $panic"
-    python3 tools/run-hatari-tests.py --tos ptos512k.img --disk test-hd-shell.img \
+    python3 tools/run-hatari-tests.py --tos ptos1024k.img --disk test-hd-shell.img \
         --mode "$mode" --timeout 1200 --require-native-preemption $halt_args \
         >"logs/hatari-preemption-$mode.log" 2>&1 || {
         tail -45 "logs/hatari-preemption-$mode.log"

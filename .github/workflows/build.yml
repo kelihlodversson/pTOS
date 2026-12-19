@@ -831,8 +831,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {cpu: '68030', config: falcon-aspace}
-          - {cpu: '68040', config: falcon-aspace040}
+          - {cpu: '68030', config: falcon-aspace, image_type: TARGET_512, rom: ptos512k.img}
+          - {cpu: '68040', config: falcon-aspace040, image_type: TARGET_1024, rom: ptos1024k.img}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -847,10 +847,10 @@ jobs:
       - name: Time the pBench drawing workloads through libvdi
         run: |
           make '${{ matrix.config }}_defconfig'
-          CONFIG_= python3 -m setconfig CONF_WITH_CDIS_SURFACES=y
+          CONFIG_= python3 -m setconfig '${{ matrix.image_type }}=y' OPTIMIZE_SIZE=y CONF_WITH_CDIS_SURFACES=y
           grep -qx CONF_WITH_CDIS_SURFACES=y .config
-          make -j2 ptos512k.img obj/ldso/runtime/GEMSYS obj/libvdi/PBENCH.TOS
-          python3 tools/pBench/run-native-hatari.py --cpu '${{ matrix.cpu }}' --output logs/pbench-native.txt
+          make -j2 '${{ matrix.rom }}' obj/ldso/runtime/GEMSYS obj/libvdi/PBENCH.TOS
+          python3 tools/pBench/run-native-hatari.py --cpu '${{ matrix.cpu }}' --rom '${{ matrix.rom }}' --output logs/pbench-native.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
