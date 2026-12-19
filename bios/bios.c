@@ -1186,10 +1186,15 @@ void biosmain(void)
 #endif
     root_status = binfmt_bind_system_root(root_override,CONF_WITH_PT_LOGIN);
 #else
-    if (root_override < 0 && firmware_boot < 0 && firmware_boot != EDRIVE)
+    if (root_override >= 0)
+        root_status = xfs_bind_root_alias(root_override,FALSE);
+    else if (firmware_boot < 0 && firmware_boot != EDRIVE)
         root_status = firmware_boot;
+    else if (firmware_boot >= BLKDEVNUM &&
+             (bootdev < 0 || bootdev >= BLKDEVNUM || !blkdev_avail(bootdev)))
+        root_status = xfs_bind_system_root(firmware_boot,FALSE);
     else
-        root_status = xfs_bind_root_alias(root_override < 0 ? bootdev : root_override,FALSE);
+        root_status = xfs_bind_root_alias(bootdev,FALSE);
 #endif
     if (root_status < 0) {
         kcprintf("System root: cannot mount U: (%ld)\n",(long)root_status);

@@ -335,7 +335,10 @@ def probe_system_root(args, work, case):
     settings = f"[filesystem]\nfsroot = uuid:{selected}\nroot_fallback = {fallback}\n[fat]\nuid = 42\n"
     if case == "oversized-config":
         settings = "; padding\n" * 6554 + settings
-    (boot / "PTOS.INI").write_text(settings)
+    if case == "unreadable-config":
+        (boot / "PTOS.INI").mkdir()
+    else:
+        (boot / "PTOS.INI").write_text(settings)
     (system / "PTOS.INI").write_text("[filesystem]\nfsroot = invalid\n")
     marker = {"esp": b"C", "unsigned-esp": b"C", "gpt": b"C", "reordered": b"E", "ordinary": b"E"}.get(case, b"D")
     (system / "ROOTBOOT.DAT").write_bytes(marker)
@@ -405,6 +408,7 @@ def probe_system_root(args, work, case):
         "fallback": b"Native system root: fallback PASS",
         "missing": b"System root: cannot mount U:",
         "oversized-config": b"System root: cannot mount U:",
+        "unreadable-config": b"System root: cannot mount U:",
         "duplicate-boot": b"System root: cannot mount U:",
         "duplicate": b"fsroot UUID is ambiguous",
         "esp": b"Native system root: drive C PASS",
@@ -436,6 +440,7 @@ def probe_system_root(args, work, case):
                 stop_machine(machine)
     output = serial.read_bytes()
     detail = {"oversized-config": b"PTOS.INI: configuration discarded",
+              "unreadable-config": b"PTOS.INI: cannot open boot configuration",
               "duplicate-boot": b"BOOT: cannot identify the firmware partition"}.get(case, expected)
     if expected not in output or detail not in output or b"Native system root: FAIL" in output:
         raise SystemExit(output.decode(errors="replace") + f"\nSystem root {case} failed")
@@ -452,7 +457,7 @@ def main():
     parser.add_argument("--root-only", action="store_true", help="test BOOT and U: system root selection")
     args = parser.parse_args()
     if args.root_only:
-        cases = ["separate", "reordered", "missing", "fallback", "duplicate", "oversized-config"]
+        cases = ["separate", "reordered", "missing", "fallback", "duplicate", "oversized-config", "unreadable-config"]
         if args.target == "x32":
             cases.extend(("esp", "unsigned-esp", "gpt", "ordinary", "duplicate-boot"))
         if args.target != "hatari":

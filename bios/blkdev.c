@@ -39,9 +39,7 @@
 #include "biosmem.h"
 #include "xhdi.h"
 #include "intmath.h"
-#if CONF_WITH_XFS_BIO
 #include "xfs_bio_disk.h"
-#endif
 
 #if CONF_WITH_NATIVE_ABI
 PUN_INFO *pun_ptr;      /* fixed address on m68k (tosvars.ld), ordinary
@@ -55,7 +53,7 @@ PUN_INFO *pun_ptr;      /* fixed address on m68k (tosvars.ld), ordinary
 
 BLKDEV blkdev[BLKDEVNUM];
 
-#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#if XFS_BIO_PARTITION_SLOTS
 static struct {
     BLKDEV partition;
     ULONG generation;
@@ -248,7 +246,7 @@ static void blkdev_hdv_init(void)
     /* Start with no drives. This matters for EmuTOS-RAM, because the system
      * variables are not automatically reinitialized. */
     drvbits = 0;
-#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#if XFS_BIO_PARTITION_SLOTS
     unlettered_limit = 0;
     memset(unlettered, 0, sizeof(unlettered));
 #endif
@@ -448,7 +446,7 @@ int add_partition(UWORD unit, LONG *devices_available, char id[], ULONG start, U
     device = logical = next_logical(devices_available);
     if (logical >= 0)
         b = blkdev + logical;
-#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#if XFS_BIO_PARTITION_SLOTS
     else if (size)
         b = admit_unlettered(&device);
 #endif
@@ -1070,7 +1068,7 @@ LONG xfs_bio_volume(WORD drive, BOOL probe, XFS_BIO_VOLUME *out)
 
     if (drive >= 0 && drive < BLKDEVNUM)
         partition = &blkdev[drive];
-#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#if XFS_BIO_PARTITION_SLOTS
     else if (drive >= BLKDEVNUM && drive < xfs_bio_device_limit())
         partition = &unlettered[drive - BLKDEVNUM].partition;
 #endif
@@ -1150,7 +1148,7 @@ void xfs_bio_accept_media(WORD drive)
 
 LONG xfs_bio_media(WORD drive)
 {
-#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#if XFS_BIO_PARTITION_SLOTS
     if (drive >= BLKDEVNUM) {
         if (!xfs_bio_partition_generation(drive)) return E_CHNG;
         return disk_mediach(unlettered[drive - BLKDEVNUM].partition.unit);

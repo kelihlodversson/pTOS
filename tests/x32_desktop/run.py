@@ -96,17 +96,18 @@ class Guest:
         self.log = self.output / "boot.log"
         self.monitor = self.root / "monitor.sock"
         self.log.write_text("")
-        disks = ["format=raw,file=fat:rw:" + str(esp), "format=raw,file=fat:rw:" + str(second)]
-        if shared_runtime:
-            # File-backed shared pages need a stable FAT identity and chain;
-            # use real sectors for the shared-runtime integration run.
-            disks = []
-            for name, source in (("system", esp), ("second", second)):
-                image = self.root / (name + ".img")
-                subprocess.run(["tools/mkhdisk.sh", str(image), "33554432"] +
-                               [str(path) for path in sorted(source.iterdir())],
-                               check=True, stdout=subprocess.DEVNULL)
-                disks.append("format=raw,file=" + str(image))
+        # Use real FAT sectors for shared file mappings. Distinct MBR disk
+        # signatures identify the boot partition among equal-sized disks.
+        disks = []
+        for name, source, signature in (("system", esp, b"PTOS"), ("second", second, b"DATA")):
+            image = self.root / (name + ".img")
+            subprocess.run(["tools/mkhdisk.sh", str(image), "33554432"] +
+                           [str(path) for path in sorted(source.iterdir())],
+                           check=True, stdout=subprocess.DEVNULL)
+            with image.open("r+b") as stream:
+                stream.seek(440)
+                stream.write(signature)
+            disks.append("format=raw,file=" + str(image))
         self.process = subprocess.Popen([
             args.qemu, "-machine", "pc", "-m", "256", "-cpu", "qemu64,+pdpe1gb",
             "-drive", "if=pflash,format=raw,readonly=on,file=" + args.ovmf_code,

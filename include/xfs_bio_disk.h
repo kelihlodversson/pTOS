@@ -6,8 +6,9 @@
 /* Private BIO device numbers above Z: refer to partitions without letters.
  * The disk scan runs before the heap is available. Reserve enough boot
  * slots for a standard 128-entry GPT even when the letters are already used.
+ * EFI boot also uses these numbers when the volume directory is disabled.
  */
-#if CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO
+#if CONF_WITH_XFS_BIO && (CONF_WITH_VOLUMEFS || defined(TARGET_PC_X86_64_EFI))
 #define XFS_BIO_PARTITION_SLOTS 128
 #else
 #define XFS_BIO_PARTITION_SLOTS 0

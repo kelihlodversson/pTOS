@@ -18,9 +18,9 @@ System Partition. On an unsigned MBR disk, the firmware partition geometry
 must identify a single volume for automatic startup.
 When boot uses a logical drive, configuration follows its XFS binding.
 The current drive and working directory are not searched. A missing file is
-normal. A discarded configuration file stops automatic root selection and
-installs no configured handlers. Shebangs remain available without a
-configuration file.
+normal. An unreadable or discarded configuration file stops automatic root
+selection and installs no configured handlers. Shebangs remain available
+without a configuration file.
 
 System root
 -----------
@@ -36,8 +36,8 @@ filesystem UUID or GPT unique partition GUID:
 The UUID is in canonical hexadecimal form. It can identify a partition
 with or without an ordinary drive letter. The volume's ordinary letter
 remains available where assigned, with a current directory independent of
-U:. V: remains the volume catalogue. A dedicated EFI partition identified
-by the firmware is visible there via its PARTnnn alias.
+U:. When V: is enabled, it lists a dedicated EFI partition identified by
+the firmware via its PARTnnn alias.
 Choose a different drive letter for any virtio-9p configuration that used U:.
 
 The welcome screen lists the drives eligible for the system root override.

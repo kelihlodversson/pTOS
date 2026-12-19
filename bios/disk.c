@@ -438,7 +438,7 @@ void disk_init_all(void)
     for(i = 0; majors[i] >= 0; i++) {
         UWORD unit = NUMFLOPPIES + majors[i];
         disk_init_one(unit,&devices_available);
-#if !(CONF_WITH_VOLUMEFS && CONF_WITH_XFS_BIO)
+#if !XFS_BIO_PARTITION_SLOTS
         if (!devices_available) {
             KDEBUG(("disk_init_all(): maximum number of partitions reached!\n"));
             break;

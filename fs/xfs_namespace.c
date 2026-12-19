@@ -38,6 +38,7 @@
 #endif
 #include "kheap.h"
 #include "../bdos/process_files.h"
+#include "../bios/disk.h"
 #include "biosext.h"
 #include "tosvars.h"    /* for drvbits, same convention as
                                  * bdos/proc.c and bdos/umem.c */
@@ -1402,12 +1403,16 @@ LONG xfs_open_boot_config(WORD device, BOOL physical)
     target.binding = physical ? (XFS_ALIAS){ .mount = xfs_block_mount(device), .device = device } :
                                 xfs_alias(device);
     if (!target.binding.mount)
-        return EDRIVE;
+        return device < NUMFLOPPIES && !physical ? EFILNF : EDRIVE;
     rc = xfs_try_walk_path(run,"\\PTOS.INI",XFS_OPEN_PATH,FALSE,&target,&failure);
     if (rc >= 0) {
         rc = target.name[0] ?
              xfs_try_open(&target.directory,target.name,&target.next,RO_MODE,0,FALSE,FALSE,&file,&failure) :
              EFILNF;
+    } else if (!physical && rc == EDRVNR && !target.directory.directory &&
+               target.binding.device < NUMFLOPPIES && target.binding.mount == mint_fat_mount()) {
+        /* An empty floppy drive supplies no boot configuration. */
+        rc = EFILNF;
     }
     xfs_release_path(&target);
     if (rc < 0)
